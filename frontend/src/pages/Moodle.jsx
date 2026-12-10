@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import api from '../lib/api';
 import toast from 'react-hot-toast';
-import { Plus, Download, RefreshCw, GraduationCap, ExternalLink } from 'lucide-react';
+import { Plus, Download, RefreshCw, GraduationCap, ExternalLink, ChevronDown, ChevronsUpDown, ChevronsDownUp } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { peut } from '../lib/permissions';
 
@@ -361,23 +361,63 @@ function ModalLiaison({ plateforme, onClose, onDone }) {
   );
 }
 
+/* Une plateforme liée, pliable. Le rapport n'est lu dans Moodle qu'à la première ouverture,
+   puis reste en place une fois replié : filtres et onglet choisis sont conservés. */
+function Plateforme({ p, ouverte, onBascule, onModifier, onRetirer }) {
+  const [vue, setVue] = useState(ouverte);
+  useEffect(() => { if (ouverte) setVue(true); }, [ouverte]);
+  return (
+    <section>
+      <div className={`flex items-center gap-x-4 gap-y-1 flex-wrap bg-white border rounded-2xl px-2 py-1.5 ${ouverte ? 'border-slate-300' : 'border-slate-200'}`}>
+        <h2 className="flex-1 min-w-[14rem]">
+          <button type="button" onClick={onBascule} aria-expanded={ouverte} aria-controls={`moodle-${p.id}`}
+            className="w-full flex items-center gap-3 text-left rounded-xl px-2 py-2 hover:bg-slate-50">
+            <ChevronDown size={18} className={`shrink-0 text-slate-400 transition-transform ${ouverte ? '' : '-rotate-90'}`} />
+            <span className="min-w-0">
+              <span className="block font-semibold text-slate-800 truncate">{p.nom}</span>
+              {!p.mien && <span className="block text-xs text-slate-500 truncate">{p.proprietaire}</span>}
+            </span>
+          </button>
+        </h2>
+        <span className="flex items-center gap-3 flex-wrap text-xs text-slate-500 px-2 py-1">
+          <a href={p.url} target="_blank" rel="noreferrer" className="hover:underline inline-flex items-center gap-1 break-all">{p.url.replace(/^https?:\/\//, '')} <ExternalLink size={11} className="shrink-0" /></a>
+          {onModifier && <button onClick={onModifier} className="text-blue-700 hover:underline">Modifier</button>}
+          {onRetirer && <button onClick={onRetirer} className="text-red-600 hover:underline">Retirer</button>}
+        </span>
+      </div>
+      <div id={`moodle-${p.id}`} hidden={!ouverte} className="pt-4 pb-3">
+        {(vue || ouverte) && <Rapport plateforme={p} />}
+      </div>
+    </section>
+  );
+}
+
 export default function Moodle() {
   const { user } = useAuth();
   const [liste, setListe] = useState(null);
-  const [choix, setChoix] = useState(null);
+  // Plateformes dépliées, mémorisées sur ce navigateur ; null = première visite
+  const memoire = `moodle_ouvertes_${user?.id}`;
+  const [ouvertes, setOuvertes] = useState(() => {
+    try { const v = JSON.parse(localStorage.getItem(memoire)); return Array.isArray(v) ? v : null; } catch { return null; }
+  });
+  function ouvrir(ids) {
+    setOuvertes(ids);
+    try { localStorage.setItem(memoire, JSON.stringify(ids)); } catch { /* stockage indisponible : simple confort */ }
+  }
   const [modal, setModal] = useState(null); // null | 'new' | plateforme
   const peutLier = peut(user, 'moodle.lier');
 
-  function load(id) {
-    api.get('/moodle/plateformes').then(r => {
-      setListe(r.data);
-      setChoix(c => r.data.find(p => p.id === (id ?? c))?.id ?? r.data[0]?.id ?? null);
-    }).catch(err => { setListe([]); toast.error(err.response?.data?.error || 'Chargement impossible'); });
+  function load() {
+    api.get('/moodle/plateformes').then(r => setListe(r.data))
+      .catch(err => { setListe([]); toast.error(err.response?.data?.error || 'Chargement impossible'); });
   }
   useEffect(() => load(), []);
 
-  const p = liste?.find(x => x.id === choix);
-  async function retirer() {
+  // Première visite : la première plateforme est dépliée
+  const actives = ouvertes ?? (liste || []).slice(0, 1).map(x => x.id);
+  const nbOuvertes = (liste || []).filter(x => actives.includes(x.id)).length;
+
+  async function retirer(p) {
     if (!confirm(`Retirer « ${p.nom} » du portail ?\nRien n'est modifié dans Moodle.`)) return;
     try { await api.delete(`/moodle/plateformes/${p.id}`); toast.success('Plateforme retirée'); load(); }
     catch (err) { toast.error(err.response?.data?.error || 'Erreur'); }
@@ -400,25 +440,24 @@ export default function Moodle() {
           <p className="text-sm text-slate-500 mt-1">Liez votre Moodle pour retrouver ici son suivi des formations.</p>
         </div>
       )}
-      {liste?.length > 0 && (
-        <div className="flex gap-2 flex-wrap items-center">
-          {liste.map(x => (
-            <button key={x.id} onClick={() => setChoix(x.id)} aria-pressed={x.id === choix}
-              className={`px-4 py-2 rounded-xl text-sm font-semibold border-2 text-left ${x.id === choix ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400'}`}>
-              {x.nom}{!x.mien && <span className="block text-[11px] font-normal opacity-75">{x.proprietaire}</span>}
-            </button>
-          ))}
-          {p && (
-            <span className="ml-auto flex items-center gap-3 text-xs text-slate-500">
-              <a href={p.url} target="_blank" rel="noreferrer" className="hover:underline inline-flex items-center gap-1">{p.url.replace(/^https?:\/\//, '')} <ExternalLink size={11} /></a>
-              {p.mien && <button onClick={() => setModal(p)} className="text-blue-700 hover:underline">Modifier</button>}
-              {(p.mien || user?.role === 'ADMIN_PORTAIL') && <button onClick={retirer} className="text-red-600 hover:underline">Retirer</button>}
-            </span>
-          )}
+      {liste?.length > 1 && (
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-sm text-slate-500 mr-auto w-full sm:w-auto">{liste.length} plateformes liées</span>
+          <button onClick={() => ouvrir(liste.map(x => x.id))} disabled={nbOuvertes === liste.length} className="btn-secondary !py-1.5 !px-3 text-xs flex items-center gap-1.5 disabled:opacity-50"><ChevronsUpDown size={14} /> Tout déplier</button>
+          <button onClick={() => ouvrir([])} disabled={nbOuvertes === 0} className="btn-secondary !py-1.5 !px-3 text-xs flex items-center gap-1.5 disabled:opacity-50"><ChevronsDownUp size={14} /> Tout réduire</button>
         </div>
       )}
-      {p && <Rapport key={p.id} plateforme={p} />}
-      {modal && <ModalLiaison plateforme={modal === 'new' ? null : modal} onClose={() => setModal(null)} onDone={(x) => { setModal(null); load(x.id); }} />}
+      {liste?.length > 0 && (
+        <div className="space-y-3">
+          {liste.map(x => (
+            <Plateforme key={x.id} p={x} ouverte={actives.includes(x.id)}
+              onBascule={() => ouvrir(actives.includes(x.id) ? actives.filter(i => i !== x.id) : [...actives, x.id])}
+              onModifier={x.mien ? () => setModal(x) : null}
+              onRetirer={x.mien || user?.role === 'ADMIN_PORTAIL' ? () => retirer(x) : null} />
+          ))}
+        </div>
+      )}
+      {modal && <ModalLiaison plateforme={modal === 'new' ? null : modal} onClose={() => setModal(null)} onDone={(x) => { setModal(null); if (!actives.includes(x.id)) ouvrir([...actives, x.id]); load(); }} />}
     </div>
   );
 }
