@@ -98,7 +98,7 @@ router.post('/', auth, requirePerm('incidents.declarer'), (req, res) => {
           conseq_eval, conseq_tutorat, promotion_id, formation_id, niveau, semestre_code, session_num,
           ref_type, ref_id } = req.body;
   if (!titre || !description) return res.status(400).json({ error: 'Nom et description détaillée requis' });
-  if (horsPerimetre(req.user, pole_id)) return res.status(403).json({ error: 'Choisissez votre pôle : votre profil y est limité.' });
+  if (horsPerimetre(req.user, pole_id, 'incidents.declarer')) return res.status(403).json({ error: 'Choisissez votre pôle : votre profil y est limité.' });
   if (type_incident && !TYPES_INCIDENT.includes(type_incident) && !['ACADEMIQUE', 'ADMINISTRATIF', 'TECHNIQUE', 'COMPORTEMENT', 'RETARD', 'REPORT_EXAMEN', 'ANNULATION_EXAMEN'].includes(type_incident)) {
     return res.status(400).json({ error: 'Type d\'incident invalide' });
   }
@@ -249,7 +249,7 @@ router.post('/:id/resoudre', auth, requirePerm('incidents.resoudre'), (req, res)
   const inc = db.prepare('SELECT * FROM incidents WHERE id = ?').get(req.params.id);
   if (!inc) return res.status(404).json({ error: 'Incident non trouvé' });
 
-  if (horsPerimetre(req.user, inc.pole_id)) return res.status(403).json({ error: 'Cet incident n\'appartient pas à votre pôle.' });
+  if (horsPerimetre(req.user, inc.pole_id, 'incidents.resoudre')) return res.status(403).json({ error: 'Cet incident n\'appartient pas à votre pôle.' });
 
   const addJours = (dateStr, n) => {
     const d = new Date(`${dateStr}T00:00:00`); d.setDate(d.getDate() + n);
@@ -262,8 +262,8 @@ router.post('/:id/resoudre', auth, requirePerm('incidents.resoudre'), (req, res)
     ? cibles.filter(c => ['TUTORAT', 'SESSION_EXAMEN'].includes(c.type) && c.id)
     : (inc.ref_type && inc.ref_id ? [{ type: inc.ref_type, id: inc.ref_id }] : []));
   // Profil limité à un pôle : seules les fiches de son pôle
-  const listeCibles = listeCibles0.filter(c => poleImpose(req.user) === null
-    || !horsPerimetre(req.user, db.prepare(`SELECT pole_id FROM ${c.type === 'TUTORAT' ? 'tutorat' : 'sessions_examen'} WHERE id = ?`).get(c.id)?.pole_id));
+  const listeCibles = listeCibles0.filter(c => (poleImpose(req.user) === null && !req.user.ajouts.has('incidents.resoudre'))
+    || !horsPerimetre(req.user, db.prepare(`SELECT pole_id FROM ${c.type === 'TUTORAT' ? 'tutorat' : 'sessions_examen'} WHERE id = ?`).get(c.id)?.pole_id, 'incidents.resoudre'));
 
   for (const cible of listeCibles) {
     if (cible.type === 'TUTORAT') {
@@ -361,7 +361,7 @@ router.put('/:id/statut', auth, (req, res) => {
   if (!incident) return res.status(404).json({ error: 'Incident non trouvé' });
 
   // Profil à permissions : résolution cochée, ou incident qui lui est assigné
-  if (req.user.perso && incident.assigne_a !== req.user.id
+  if ((req.user.perso || req.user.retraits.has('incidents.resoudre')) && incident.assigne_a !== req.user.id
       && (!peut(req.user, 'incidents.resoudre') || horsPerimetre(req.user, incident.pole_id))) {
     return res.status(403).json({ error: 'Accès refusé — permission insuffisante' });
   }

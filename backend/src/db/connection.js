@@ -646,6 +646,13 @@ function runMigrations() {
   // RBAC : permissions propres d'un profil (JSON ; NULL = ancien fonctionnement, droits du
   // rôle de base) et périmètre (POLE = le pôle du compte, TOUS = tous les pôles)
   addColumns('profils', { permissions: 'TEXT', perimetre: 'TEXT', modele_role: 'TEXT' });
+  // Rôles standards dont l'administrateur a changé les permissions (absent = droits d'origine)
+  db.exec(`CREATE TABLE IF NOT EXISTS roles_droits (
+    role TEXT PRIMARY KEY,
+    permissions TEXT NOT NULL,
+    modifie_par INTEGER,
+    modifie_le TEXT DEFAULT (datetime('now'))
+  )`);
 
   // Évaluation créée par un responsable : à valider par le Chef division DFE.
   // Les évaluations existantes sont toutes considérées validées.

@@ -5,7 +5,7 @@ import {
   LayoutDashboard, Users, CheckSquare, BookOpen, ClipboardList,
   AlertTriangle, Bell, LogOut, Settings,
   Building2, Calendar, ClipboardCheck, CalendarOff, Video,
-  PanelLeftClose, PanelLeftOpen, GanttChartSquare, Gauge, BarChart3, Menu, CalendarClock, GraduationCap
+  PanelLeftClose, PanelLeftOpen, GanttChartSquare, Gauge, BarChart3, Menu, CalendarClock, GraduationCap, ShieldCheck
 } from 'lucide-react';
 
 // Menu d'un profil à permissions propres : [permission, adresse, icône, libellé]
@@ -24,7 +24,7 @@ const MENU_PROFIL = [
 // Rôles « visiteurs » : lecture seule du planning annuel uniquement
 const ROLES_VISITEURS = ['RECTEUR', 'VICE_RECTEUR', 'DIRECTEUR_DES', 'SCOLARITE', 'MEMBRE_POLE', 'ENSEIGNANT', 'ETUDIANT'];
 import NotifPanel from './NotifPanel';
-import { peut } from '../lib/permissions';
+import { peut, ajoute, retire } from '../lib/permissions';
 
 const ROLE_COLORS = {
   DIRECTEUR: 'bg-purple-100 text-purple-800',
@@ -37,6 +37,10 @@ const ROLE_COLORS = {
 /* Sur mobile, le tiroir de navigation est toujours affiché « déployé » (icône + libellé),
    quel que soit l'état `open` du repli bureau — seul le bureau (md+) applique le mode icônes seules. */
 function NavItem({ to, icon: Icon, label, end, open }) {
+  // Module retiré à ce rôle par l'administrateur (page Rôles et permissions)
+  const { user } = useAuth();
+  const perms = MENU_PROFIL.find(m => m[1] === to)?.[0].split('|');
+  if (perms && retire(user, ...perms)) return null;
   return (
     <NavLink
       to={to}
@@ -121,6 +125,9 @@ export default function Layout({ children }) {
   const isAdmin = user?.role === 'ADMIN_PORTAIL';
   const isDirecteur = user?.role === 'DIRECTEUR';
   const isChef = user?.role === 'CHEF_SERVICE';
+  const menuReduit = ROLES_VISITEURS.includes(user?.role) || ['CHARGE_SCOLARITE', 'DIRECTEUR_DEVES'].includes(user?.role);
+  const modulesAjoutes = MENU_PROFIL.filter(([p, to]) => ajoute(user, ...p.split('|')) && peut(user, ...p.split('|'))
+    && (menuReduit || to !== '/moodle')); // Suivi Moodle figure déjà dans le menu complet
 
   async function handleLogout() {
     await logout();
@@ -216,6 +223,7 @@ export default function Layout({ children }) {
             <>
               <SectionTitle open={open}>Administration</SectionTitle>
               <NavItem to="/utilisateurs" icon={Users} label="Utilisateurs" open={open} />
+              {isAdmin && <NavItem to="/roles" icon={ShieldCheck} label="Rôles et permissions" open={open} />}
               <NavItem to="/referentiel" icon={Building2} label="Référentiel" open={open} />
               <NavItem to="/poles" icon={Building2} label="Pôles & Filières" open={open} />
               {(isAdmin || isDirecteur) && (
@@ -225,6 +233,9 @@ export default function Layout({ children }) {
           )}
             </>
           )}
+          {/* Modules ajoutés à ce rôle par l'administrateur */}
+          {modulesAjoutes.length > 0 && <SectionTitle open={open}>Accès ajoutés</SectionTitle>}
+          {modulesAjoutes.map(([, to, icon, label]) => <NavItem key={to} to={to} icon={icon} label={label} end={to === '/'} open={open} />)}
         </nav>
 
         {/* Zone utilisateur — version complète (mobile toujours, bureau si déployé) */}

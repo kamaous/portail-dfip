@@ -147,8 +147,8 @@ router.get('/', auth, (req, res) => {
   const formations = Object.fromEntries(db.prepare('SELECT id, code, nom FROM formations').all().map(f => [f.id, f]));
   const promotions = Object.fromEntries(db.prepare('SELECT id, code FROM promotions').all().map(p => [p.id, p]));
 
-  const peutTutorat = (pole) => peut(req.user, 'tutorat.creer') && !horsPerimetre(req.user, pole.id) && (req.user.role !== 'RESPONSABLE_FORMATION' || req.user.pole_id === pole.id);
-  const peutEval = (pole) => peut(req.user, 'evaluations.creer') && !horsPerimetre(req.user, pole.id) && (req.user.role !== 'RESPONSABLE_FORMATION' || req.user.pole_id === pole.id);
+  const peutTutorat = (pole) => peut(req.user, 'tutorat.creer') && !horsPerimetre(req.user, pole.id, 'tutorat.creer') && (req.user.role !== 'RESPONSABLE_FORMATION' || req.user.pole_id === pole.id);
+  const peutEval = (pole) => peut(req.user, 'evaluations.creer') && !horsPerimetre(req.user, pole.id, 'evaluations.creer') && (req.user.role !== 'RESPONSABLE_FORMATION' || req.user.pole_id === pole.id);
 
   const resultat = poles.map(pole => {
     const seg = POLE_SEGMENT[pole.code];

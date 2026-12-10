@@ -1,7 +1,7 @@
 const jwt = require('jsonwebtoken');
 const { JWT_SECRET, ROLE_HERITAGE, ROLES_VISITEURS, ROLE_ALIAS } = require('../config');
 const { getDb } = require('../db/connection');
-const { resoudreDroits, accesProfil } = require('../permissions');
+const { resoudreDroits, accesProfil, accesRetire } = require('../permissions');
 
 /* Rôles effectifs d'un utilisateur (alias + héritage inclus).
    Ex: RESPONSABLE_PEDAGOGIQUE → [RESPONSABLE_PEDAGOGIQUE, RESPONSABLE_POLE, RESPONSABLE_FORMATION]
@@ -102,6 +102,8 @@ function auth(req, res, next) {
       permissions: droits.permissions,
       perso: droits.perso,
       perimetre: droits.perimetre,
+      ajouts: droits.ajouts,       // rôle modifié par l'administrateur : permissions ajoutées…
+      retraits: droits.retraits,   // … et retirées par rapport à l'origine
       role_reel: user.role,
       profil_nom: profil?.nom || null,
       session_id: session.id,
@@ -119,14 +121,21 @@ function auth(req, res, next) {
       return res.status(403).json({ error: 'Accès refusé — votre profil ne donne pas accès à ce module.' });
     }
 
+    // Rôle standard dont l'administrateur a retiré l'accès à ce module
+    if (!droits.perso && accesRetire(req.user, req)) {
+      return res.status(403).json({ error: 'Accès refusé — votre rôle ne donne plus accès à ce module.' });
+    }
+    // Rôle limité (visiteur, ENO, DEVES) auquel l'administrateur a ajouté ce module
+    const ouvert = droits.ajouts.size > 0 && accesProfil(req.user, req);
+
     // Visiteurs (Recteur, Vice-Recteur, DES, Scolarité, Membres, Enseignants, Étudiants) :
     // lecture seule du planning annuel uniquement. (roleBase couvre aussi les profils.)
-    if (ROLES_VISITEURS.includes(roleBase) && !accesVisiteurAutorise(req)) {
+    if (!ouvert && ROLES_VISITEURS.includes(roleBase) && !accesVisiteurAutorise(req)) {
       return res.status(403).json({ error: 'Accès visiteur : consultation du planning annuel uniquement.' });
     }
 
     // Chargé de la Scolarité (ENO) : module Statistiques (capacités de SON ENO) + planning en lecture
-    if (roleBase === 'CHARGE_SCOLARITE') {
+    if (!ouvert && roleBase === 'CHARGE_SCOLARITE') {
       const url = req.originalUrl.split('?')[0];
       const ok = url.startsWith('/api/auth/')
         || url.startsWith('/api/statistiques')
@@ -135,7 +144,7 @@ function auth(req, res, next) {
     }
 
     // Directeur DEVES : module Statistiques (ajout/gestion des ENO) + planning en lecture
-    if (roleBase === 'DIRECTEUR_DEVES') {
+    if (!ouvert && roleBase === 'DIRECTEUR_DEVES') {
       const url = req.originalUrl.split('?')[0];
       const ok = url.startsWith('/api/auth/')
         || url.startsWith('/api/statistiques')

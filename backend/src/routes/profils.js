@@ -2,7 +2,7 @@ const express = require('express');
 const { getDb } = require('../db/connection');
 const { auth, requireRole } = require('../middleware/auth');
 const { ROLES, ROLE_LABELS } = require('../config');
-const { CATALOGUE, normaliser, permissionsRole, resoudreDroits } = require('../permissions');
+const { CATALOGUE, ROLES_VERROUILLES, normaliser, permissionsRole, droitsRole, resoudreDroits } = require('../permissions');
 
 const router = express.Router();
 
@@ -38,10 +38,50 @@ function droitsDemandes(body, prev = {}) {
 
 // GET /api/profils/catalogue — permissions existantes et droits de chaque rôle (ADMIN)
 router.get('/catalogue', auth, requireRole('ADMIN_PORTAIL'), (req, res) => {
+  const db = getDb();
+  // Comptes concernés par un rôle : ceux qui le portent + ceux d'un profil qui en hérite
+  const nb = db.prepare(`SELECT COUNT(*) c FROM users u WHERE u.actif = 1 AND u.supprime_le IS NULL
+    AND (u.role = ? OR u.role IN (SELECT code FROM profils WHERE permissions IS NULL AND base_role = ?))`);
   res.json({
     modules: CATALOGUE.map(m => ({ module: m.module, label: m.label, permissions: m.permissions.map(([code, label]) => ({ code, label })) })),
-    roles: ROLES.map(r => ({ role: r, label: ROLE_LABELS[r] || r, permissions: permissionsRole(r) })),
+    roles: ROLES.map(r => {
+      const d = droitsRole(db, r);
+      return { role: r, label: ROLE_LABELS[r] || r, permissions: d.permissions, origine: d.origine, modifie: d.modifie,
+        verrouille: ROLES_VERROUILLES.includes(r), nb_utilisateurs: nb.get(r, r).c };
+    }),
+    historique: db.prepare(`SELECT a.id, a.detail, a.created_at, u.prenom, u.nom FROM audit_logs a
+      LEFT JOIN users u ON u.id = a.user_id WHERE a.module = 'ROLES' ORDER BY a.id DESC LIMIT 30`).all(),
   });
+});
+
+// PUT /api/profils/roles/:role — permissions d'un rôle standard (ADMIN).
+// { permissions: [...] } les remplace ; { permissions: null } rétablit les droits d'origine.
+router.put('/roles/:role', auth, requireRole('ADMIN_PORTAIL'), (req, res) => {
+  const { role } = req.params;
+  const { permissions } = req.body;
+  if (!ROLES.includes(role)) return res.status(404).json({ error: 'Rôle inconnu' });
+  if (ROLES_VERROUILLES.includes(role)) return res.status(403).json({ error: 'Ce rôle est verrouillé : ses droits ne se modifient pas.' });
+  if (permissions !== null && !Array.isArray(permissions)) return res.status(400).json({ error: 'Liste de permissions attendue' });
+  const origine = permissionsRole(role);
+  const liste = permissions === null ? origine : normaliser(permissions);
+  if (!liste.length) return res.status(400).json({ error: 'Cochez au moins une permission' });
+
+  const db = getDb();
+  const avant = droitsRole(db, role).permissions;
+  const plus = liste.filter(p => !avant.includes(p)), moins = avant.filter(p => !liste.includes(p));
+  if (plus.length || moins.length) {
+    db.transaction(() => {
+      if (liste.join() === origine.join()) db.prepare('DELETE FROM roles_droits WHERE role = ?').run(role);
+      else db.prepare(`INSERT INTO roles_droits (role, permissions, modifie_par) VALUES (?, ?, ?)
+        ON CONFLICT(role) DO UPDATE SET permissions = excluded.permissions, modifie_par = excluded.modifie_par, modifie_le = datetime('now')`)
+        .run(role, JSON.stringify(liste), req.user.id);
+      const libelle = (code) => CATALOGUE.flatMap(m => m.permissions).find(([c]) => c === code)?.[1] || code;
+      db.prepare('INSERT INTO audit_logs (user_id, action, module, detail) VALUES (?, ?, ?, ?)')
+        .run(req.user.id, permissions === null ? 'RETABLIR_ROLE' : 'UPDATE_ROLE', 'ROLES',
+          `${ROLE_LABELS[role] || role}${permissions === null ? ' — droits d\'origine rétablis' : ''} : ${[...plus.map(p => `+ ${libelle(p)}`), ...moins.map(p => `− ${libelle(p)}`)].join(' ; ')}`);
+    })();
+  }
+  res.json({ role, permissions: liste, plus, moins });
 });
 
 // GET /api/profils — liste (tous les connectés : nécessaire aux libellés)

@@ -4,15 +4,15 @@ const { getDb } = require('../db/connection');
 const { auth, requireRole } = require('../middleware/auth');
 const { sendEmail, templates } = require('../services/email');
 const { ROLE_LABELS, ROLES } = require('../config');
-const { requirePerm } = require('../permissions');
+const { requirePerm, delegue } = require('../permissions');
 
 const router = express.Router();
 
-/* Anti-escalade : un profil délégué (RBAC) gère les comptes ordinaires seulement — jamais la
+/* Anti-escalade : un profil ou un rôle à qui l'administrateur a délégué la gestion des comptes gère les comptes ordinaires seulement — jamais la
    direction, les administrateurs, ni un compte portant un profil personnalisé. */
 const ROLES_SENSIBLES = ['ADMIN_PORTAIL', 'COORDONNATEUR', 'DIRECTEUR', 'DIRECTEUR_DES', 'DIRECTEUR_DEVES', 'RECTEUR', 'VICE_RECTEUR'];
 function compteReserve(req, ...roles) {
-  return !!req.user.perso && roles.filter(Boolean).some(r => !ROLES.includes(r) || ROLES_SENSIBLES.includes(r));
+  return delegue(req.user, 'utilisateurs.gerer') && roles.filter(Boolean).some(r => !ROLES.includes(r) || ROLES_SENSIBLES.includes(r));
 }
 const refusReserve = (res) => res.status(403).json({ error: 'Compte ou rôle réservé à la direction : contactez l\'administrateur.' });
 

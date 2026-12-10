@@ -20,7 +20,7 @@ import Statistiques from './pages/Statistiques';
 import CalendrierExamens from './pages/CalendrierExamens';
 import Referentiel from './pages/Referentiel';
 import Moodle from './pages/Moodle';
-import { peut, pageAccueil } from './lib/permissions';
+import { peut, ajoute, retire, pageAccueil } from './lib/permissions';
 
 // Rôles « visiteurs » : lecture seule du planning annuel uniquement
 export const ROLES_VISITEURS = ['RECTEUR', 'VICE_RECTEUR', 'DIRECTEUR_DES', 'SCOLARITE', 'MEMBRE_POLE', 'ENSEIGNANT', 'ETUDIANT'];
@@ -30,6 +30,7 @@ import PlanningAnnuel from './pages/PlanningAnnuel';
 import Utilisateurs from './pages/Utilisateurs';
 import Poles from './pages/Poles';
 import Connexions from './pages/Connexions';
+import Roles from './pages/Roles';
 
 // roles : rôles standards admis ; perm : permission(s) exigée(s) d'un profil à permissions propres
 // (et de tous quand roles n'est pas précisé)
@@ -48,8 +49,12 @@ function ProtectedRoute({ children, roles, perm }) {
   if (user.must_change_password && window.location.pathname !== '/changer-mot-de-passe') {
     return <Navigate to="/changer-mot-de-passe" replace />;
   }
-  const permise = !perm || peut(user, ...[].concat(perm));
-  if (user.perso || !roles ? !permise : !roles.includes(user.role)) return <Navigate to={user.perso ? pageAccueil(user) : '/'} replace />;
+  const perms = [].concat(perm || []);
+  const permise = !perm || peut(user, ...perms);
+  // Rôle standard : sa liste d'origine, corrigée des ajouts / retraits de l'administrateur
+  const admis = user.perso || !roles ? permise
+    : (roles.includes(user.role) && !retire(user, ...perms)) || ajoute(user, ...perms);
+  if (!admis) return <Navigate to={user.perso ? pageAccueil(user) : '/'} replace />;
   return children;
 }
 
@@ -71,9 +76,9 @@ function AppRoutes() {
 
       <Route path="/" element={
         <ProtectedRoute>
-          {user?.perso && !peut(user, 'tableau.voir')
+          {(user?.perso && !peut(user, 'tableau.voir')) || retire(user, 'tableau.voir')
             ? <Navigate to={pageAccueil(user)} replace />
-            : ROLES_VISITEURS.includes(user?.role)
+            : ROLES_VISITEURS.includes(user?.role) && !ajoute(user, 'tableau.voir')
             ? <Navigate to="/planning" replace />
             : <Layout><Dashboard /></Layout>}
         </ProtectedRoute>
@@ -149,6 +154,11 @@ function AppRoutes() {
       <Route path="/utilisateurs" element={
         <ProtectedRoute perm="utilisateurs.voir" roles={['DIRECTEUR', 'CHEF_SERVICE', 'ADMIN_PORTAIL']}>
           <Layout><Utilisateurs /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/roles" element={
+        <ProtectedRoute roles={['ADMIN_PORTAIL']}>
+          <Layout><Roles /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/moodle" element={

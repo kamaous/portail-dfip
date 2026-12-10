@@ -4,7 +4,7 @@ const { auth, requireRole, hasRole } = require('../middleware/auth');
 const { notifierConcernes, checkDateBloquee, emailWrapper } = require('../services/notify');
 const { sendEmail } = require('../services/email');
 const { ROLES_RESTREINTS } = require('../config');
-const { peut, requirePerm, poleImpose, horsPerimetre, comptesAvec } = require('../permissions');
+const { peut, delegue, rolePole, requirePerm, poleImpose, horsPerimetre, comptesAvec } = require('../permissions');
 
 const router = express.Router();
 
@@ -205,7 +205,7 @@ router.post('/', auth, creationAutorisee, (req, res) => {
   const db = getDb();
 
   // Le Responsable de formation ne crée que pour SON pôle
-  if ((req.user.role === 'RESPONSABLE_FORMATION' && req.user.pole_id !== parseInt(pole_id)) || horsPerimetre(req.user, pole_id)) {
+  if ((req.user.role === 'RESPONSABLE_FORMATION' && req.user.pole_id !== parseInt(pole_id)) || horsPerimetre(req.user, pole_id, 'evaluations.creer')) {
     return res.status(403).json({ error: 'Vous ne pouvez renseigner que les évaluations de votre pôle.' });
   }
 
@@ -272,7 +272,7 @@ router.post('/:id/valider', auth, requirePerm('evaluations.suivre'), (req, res) 
   const db = getDb();
   const s = db.prepare('SELECT * FROM sessions_examen WHERE id = ?').get(req.params.id);
   if (!s) return res.status(404).json({ error: 'Évaluation introuvable' });
-  if (horsPerimetre(req.user, s.pole_id)) return res.status(403).json({ error: HORS_PERIMETRE });
+  if (horsPerimetre(req.user, s.pole_id, 'evaluations.suivre')) return res.status(403).json({ error: HORS_PERIMETRE });
   if (s.statut_fiche !== 'SOUMISE') return res.status(409).json({ error: 'Cette évaluation est déjà validée.' });
   db.prepare("UPDATE sessions_examen SET statut_fiche = 'VALIDEE', valide_par = ?, date_validation = datetime('now'), updated_at = datetime('now') WHERE id = ?")
     .run(req.user.id, s.id);
@@ -300,11 +300,11 @@ router.put('/:id', auth, (req, res) => {
   try { epreuvesJson = normaliseEpreuves(epreuves); } // undefined = inchangé
   catch { return res.status(400).json({ error: 'Format des épreuves invalide' }); }
 
-  if (horsPerimetre(req.user, prev.pole_id)) return res.status(403).json({ error: HORS_PERIMETRE });
+  if (horsPerimetre(req.user, prev.pole_id, 'evaluations.suivre', 'evaluations.creer')) return res.status(403).json({ error: HORS_PERIMETRE });
   const estSuivi = peut(req.user, 'evaluations.suivre');
   // Dates : Responsable de formation du pôle (le Responsable pédagogique délibère, il ne crée pas)
-  const estRF = (req.user.role === 'RESPONSABLE_FORMATION' && req.user.pole_id === prev.pole_id)
-    || (req.user.perso && peut(req.user, 'evaluations.creer'));
+  const estRF = (req.user.role === 'RESPONSABLE_FORMATION' && req.user.pole_id === prev.pole_id && peut(req.user, 'evaluations.creer'))
+    || delegue(req.user, 'evaluations.creer');
   const estDP = hasRole(req.user, 'RESPONSABLE_POLE') && req.user.pole_id === prev.pole_id;
   const estDirection = ['DIRECTEUR', 'ADMIN_PORTAIL'].includes(req.user.role);
 
@@ -369,7 +369,7 @@ router.put('/:id', auth, (req, res) => {
 
   // --- Délibérations : SEULS les Responsables pédagogiques des pôles les modifient
   //     (le Directeur DFIP ne peut intervenir que pour corriger une évaluation déjà délibérée) ---
-  const estRPPole = peut(req.user, 'evaluations.deliberer') && (req.user.perso || req.user.pole_id === prev.pole_id);
+  const estRPPole = peut(req.user, 'evaluations.deliberer') && (req.user.perso || (delegue(req.user, 'evaluations.deliberer') && !rolePole(req.user)) || req.user.pole_id === prev.pole_id);
   const changeDelib = delib_etat !== undefined || date_deliberation !== undefined;
   if (changeDelib) {
     if (!estRPPole && !(estDirection && prev.delib_etat === 'TERMINEE')) {
@@ -491,7 +491,7 @@ router.post('/deliberations', auth, requirePerm('evaluations.deliberer'), (req, 
   for (const id of ids) {
     const s = db.prepare('SELECT * FROM sessions_examen WHERE id = ?').get(id);
     if (!s) { resultats.refusees.push({ id, raison: 'introuvable' }); continue; }
-    if (req.user.perso ? horsPerimetre(req.user, s.pole_id) : (!estDirection && req.user.pole_id !== s.pole_id)) {
+    if (req.user.perso ? horsPerimetre(req.user, s.pole_id) : (!estDirection && !(delegue(req.user, 'evaluations.deliberer') && !rolePole(req.user)) && req.user.pole_id !== s.pole_id)) {
       resultats.refusees.push({ id, raison: 'hors de votre pôle' }); continue;
     }
     if (s.etat_eval !== 'EVAL_TERMINEES') {
@@ -516,7 +516,7 @@ router.delete('/:id', auth, requirePerm('evaluations.supprimer'), (req, res) => 
   const db = getDb();
   const s = db.prepare('SELECT * FROM sessions_examen WHERE id = ?').get(req.params.id);
   if (!s) return res.status(404).json({ error: 'Évaluation introuvable' });
-  if (horsPerimetre(req.user, s.pole_id)) return res.status(403).json({ error: HORS_PERIMETRE });
+  if (horsPerimetre(req.user, s.pole_id, 'evaluations.supprimer')) return res.status(403).json({ error: HORS_PERIMETRE });
   if (s.activite_id && s.etat !== 'ANNULE') {
     return res.status(409).json({ error: 'Évaluation liée au Planning annuel : supprimez l\'activité dans le planning.' });
   }

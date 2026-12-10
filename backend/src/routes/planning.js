@@ -1,7 +1,7 @@
 const express = require('express');
 const { getDb } = require('../db/connection');
 const { auth, requireRole } = require('../middleware/auth');
-const { requirePerm, peut } = require('../permissions');
+const { requirePerm, peut, delegue, rolePole } = require('../permissions');
 const { sendEmail } = require('../services/email');
 const { emailWrapper } = require('../services/notify');
 
@@ -42,18 +42,21 @@ function codePoleUser(user, db) {
    Le DFIP et l'Admin portail gardent l'accès complet (administration). */
 // Profil à permissions : tous les segments, ou celui de son pôle
 function segmentsProfil(user, db) {
-  if (user.perimetre === 'TOUS') return SEGMENTS;
+  return user.perimetre === 'TOUS' ? SEGMENTS : segmentPole(user, db);
+}
+function segmentPole(user, db) {
   const code = codePoleUser(user, db);
   return code && POLE_SEGMENT[code] ? [POLE_SEGMENT[code]] : [];
 }
 function segmentsAutorises(user, db) {
   if (user.perso) return peut(user, 'planning.saisir') ? segmentsProfil(user, db) : [];
-  if (user.role === 'DIRECTEUR' || user.role === 'ADMIN_PORTAIL') return SEGMENTS;
-  if (user.role === 'RESPONSABLE_PEDAGOGIQUE') {
-    const code = codePoleUser(user, db);
-    return code && POLE_SEGMENT[code] ? [POLE_SEGMENT[code]] : [];
-  }
-  return [];
+  if (!peut(user, 'planning.saisir')) return [];
+  return rolePole(user) ? segmentPole(user, db) : SEGMENTS; // Responsable pédagogique : son pôle
+}
+// Segments dont le compte peut traiter les demandes de modification
+function segmentsValidables(user, db) {
+  if (user.perso) return segmentsProfil(user, db);
+  return rolePole(user) ? segmentPole(user, db) : SEGMENTS;
 }
 
 /* Périmètre de VISIBILITÉ : les responsables rattachés à un pôle ne voient que leur segment.
@@ -71,7 +74,7 @@ function segmentsVisibles(user, db) {
 
 function peutEcrire(user, segment, db) {
   // Le Directeur DFIP garde la main partout : c'est lui qui valide toute modification
-  if (user.role === 'DIRECTEUR') return true;
+  if (user.role === 'DIRECTEUR' && peut(user, 'planning.saisir')) return true;
   return segmentsAutorises(user, db).includes(segment);
 }
 
@@ -301,7 +304,7 @@ router.put('/:id', auth, (req, res) => {
   const payload = { ligne, libelle, date_debut, date_fin, couleur, type, sous_type };
 
   // Le Directeur DFIP applique directement (c'est lui le validateur)
-  if (req.user.role === 'DIRECTEUR') {
+  if (req.user.role === 'DIRECTEUR' && peut(req.user, 'planning.valider')) {
     appliquerModification(db, req.params.id, payload, req.user.id);
     db.prepare('INSERT INTO audit_logs (user_id, action, module, detail) VALUES (?, ?, ?, ?)')
       .run(req.user.id, 'UPDATE_PLANNING', 'CALENDRIER', descriptionActivite(prev));
@@ -330,7 +333,7 @@ router.delete('/:id', auth, (req, res) => {
   if (!prev) return res.status(404).json({ error: 'Activité introuvable' });
   if (!peutEcrire(req.user, prev.segment, db)) return res.status(403).json({ error: 'Accès refusé' });
 
-  if (req.user.role === 'DIRECTEUR') {
+  if (req.user.role === 'DIRECTEUR' && peut(req.user, 'planning.valider')) {
     supprimerActivite(db, req.params.id); // supprime aussi l'entrée liée dans Tutorat/Évaluations
     db.prepare('INSERT INTO audit_logs (user_id, action, module, detail) VALUES (?, ?, ?, ?)')
       .run(req.user.id, 'DELETE_PLANNING', 'CALENDRIER', descriptionActivite(prev));
@@ -354,7 +357,7 @@ router.delete('/:id', auth, (req, res) => {
 // GET /api/planning/demandes/liste — Directeur/Admin : toutes ; autres : les leurs
 router.get('/demandes/liste', auth, (req, res) => {
   const db = getDb();
-  const valideur = req.user.perso && peut(req.user, 'planning.valider');
+  const valideur = delegue(req.user, 'planning.valider');
   const voitTout = valideur || ['DIRECTEUR', 'ADMIN_PORTAIL'].includes(req.user.role);
   const sql = `
     SELECT pd.*, pa.segment, pa.ligne, pa.libelle as activite_libelle,
@@ -368,7 +371,7 @@ router.get('/demandes/liste', auth, (req, res) => {
     LIMIT 100
   `;
   const rows = voitTout ? db.prepare(sql).all() : db.prepare(sql).all(req.user.id);
-  const visibles = valideur ? segmentsVisibles(req.user, db) : null;
+  const visibles = valideur && req.user.role !== 'ADMIN_PORTAIL' ? segmentsValidables(req.user, db) : null;
   res.json(visibles ? rows.filter(r => visibles.includes(r.segment)) : rows);
 });
 
@@ -383,7 +386,7 @@ router.post('/demandes/:id/traiter', auth, requirePerm('planning.valider'), (req
   if (dem.statut !== 'EN_ATTENTE') return res.status(409).json({ error: 'Demande déjà traitée' });
 
   const act = db.prepare('SELECT * FROM planning_activites WHERE id = ?').get(dem.activite_id);
-  if (req.user.perso && !segmentsVisibles(req.user, db).includes(act?.segment)) {
+  if (!segmentsValidables(req.user, db).includes(act?.segment)) {
     return res.status(403).json({ error: 'Cette demande n\'appartient pas à votre pôle.' });
   }
 

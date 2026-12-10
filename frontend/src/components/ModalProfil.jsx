@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import api from '../lib/api';
 import toast from 'react-hot-toast';
+import GrillePermissions from './GrillePermissions';
 
 /* Création / modification d'un PROFIL (administrateur).
    Deux façons : choisir les permissions une à une (RBAC), ou hériter d'un rôle existant. */
@@ -26,25 +27,6 @@ export default function ModalProfil({ profil, onClose, onDone }) {
     setF(x => ({ ...x, base_role: role }));
     if (choisi && role) setPerms(new Set(droitsRole(role)));
   }
-  function basculer(code, voir) {
-    setPerms(p => {
-      const n = new Set(p);
-      if (n.has(code)) {
-        n.delete(code);
-        if (code === voir) [...n].filter(c => c.split('.')[0] === code.split('.')[0]).forEach(c => n.delete(c)); // sans voir, pas d'action
-      } else { n.add(code); if (voir) n.add(voir); }
-      return n;
-    });
-  }
-  function basculerModule(m) {
-    setPerms(p => {
-      const n = new Set(p);
-      const tout = m.permissions.every(x => n.has(x.code));
-      m.permissions.forEach(x => (tout ? n.delete(x.code) : n.add(x.code)));
-      return n;
-    });
-  }
-
   async function submit(e) {
     e.preventDefault();
     if (!f.nom.trim()) return toast.error('Le nom du profil est requis');
@@ -110,32 +92,7 @@ export default function ModalProfil({ profil, onClose, onDone }) {
               </div>
               <div>
                 <p className="text-sm font-medium text-slate-700 mb-1">Permissions <span className="text-slate-400 font-normal">({perms.size} cochée{perms.size > 1 ? 's' : ''})</span></p>
-                <div className="grid sm:grid-cols-2 gap-3">
-                  {cat.modules.map(m => {
-                    const voir = m.permissions.find(x => x.code === `${m.module}.voir`)?.code;
-                    return (
-                      <fieldset key={m.module} className="border border-slate-200 rounded-xl p-3">
-                        <legend className="px-1 text-xs font-semibold text-slate-700">
-                          {m.label}
-                          <button type="button" onClick={() => basculerModule(m)} className="ml-2 font-medium text-blue-700 hover:underline">
-                            {m.permissions.every(x => perms.has(x.code)) ? 'tout retirer' : 'tout cocher'}
-                          </button>
-                        </legend>
-                        <div className="space-y-1.5">
-                          {m.permissions.map(x => {
-                            const voirDe = m.permissions.find(y => y.code === `${x.code.split('.')[0]}.voir`)?.code || voir;
-                            return (
-                              <label key={x.code} className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
-                                <input type="checkbox" checked={perms.has(x.code)} onChange={() => basculer(x.code, x.code.split('.')[0] === voirDe?.split('.')[0] ? voirDe : null)} className="mt-0.5 !w-auto accent-[#1e3a5f]" />
-                                {x.label}
-                              </label>
-                            );
-                          })}
-                        </div>
-                      </fieldset>
-                    );
-                  })}
-                </div>
+                <GrillePermissions modules={cat.modules} perms={perms} setPerms={setPerms} />
                 <p className="text-xs text-slate-500 mt-2">
                   La gestion des profils, la suppression de comptes et les options du Directeur DES restent réservées à leurs titulaires.
                 </p>

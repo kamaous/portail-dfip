@@ -3,7 +3,7 @@ import api from '../lib/api';
 import toast from 'react-hot-toast';
 import { Plus, BookOpen, Trash2, AlertTriangle, Calendar, LayoutGrid, GanttChartSquare, List } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { peut, limitePole } from '../lib/permissions';
+import { peut, limitePole, delegue } from '../lib/permissions';
 import { useMemo } from 'react';
 import { BoutonSignaler, PanneauSignalements } from '../components/Signalements';
 import PlageDates from '../components/PlageDates';
@@ -432,7 +432,7 @@ function ListeTutorats({ tutorats, onOuvrir }) {
 }
 
 function ModalTutorat({ poles, promotions, annees, user, defaultDebut, onClose, onCreated }) {
-  const estRF = user?.role === 'RESPONSABLE_FORMATION' || limitePole(user); // pôle verrouillé
+  const estRF = user?.role === 'RESPONSABLE_FORMATION' || limitePole(user, 'tutorat.creer'); // pôle verrouillé
   const aValider = !peut(user, 'tutorat.valider');                           // fiche soumise à validation
   const [form, setForm] = useState({
     annee_id: annees.find(a => a.active)?.id || '',
@@ -862,7 +862,7 @@ export default function Tutorat() {
       load();
     } catch (err) { toast.error(err.response?.data?.error || 'Erreur'); }
   }
-  const estCreateurFiche = (t) => (user?.role === 'RESPONSABLE_FORMATION' || (user?.perso && peut(user, 'tutorat.creer'))) && user?.id === t.created_by;
+  const estCreateurFiche = (t) => ((user?.role === 'RESPONSABLE_FORMATION' && peut(user, 'tutorat.creer')) || delegue(user, 'tutorat.creer')) && user?.id === t.created_by;
 
   // Suppression / modification : Chefs de division (Technopédagogie + DFE), Directeur DFIP, Admin
   const canDelete = peut(user, 'tutorat.supprimer');
@@ -872,7 +872,7 @@ export default function Tutorat() {
   // Création des fiches : Responsable pédagogique du pôle (les RF consultent et signalent)
   // Création : Responsable de FORMATION (le Responsable pédagogique délibère, il ne crée pas)
   const canCreate = peut(user, 'tutorat.creer');
-  const peutSignaler = user?.role === 'RESPONSABLE_FORMATION' || (user?.perso && peut(user, 'signalements.creer'));
+  const peutSignaler = (user?.role === 'RESPONSABLE_FORMATION' && peut(user, 'signalements.creer')) || delegue(user, 'signalements.creer');
   const canSetDemarrage = canValider && !limitePole(user);
   const anneeActive = annees.find(a => a.active);
 

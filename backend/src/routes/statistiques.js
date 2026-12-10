@@ -2,7 +2,7 @@ const express = require('express');
 const { getDb } = require('../db/connection');
 const { auth } = require('../middleware/auth');
 const { demanderSuppression } = require('./referentiel');
-const { peut, requirePerm } = require('../permissions');
+const { peut, delegue, requirePerm } = require('../permissions');
 
 const router = express.Router();
 
@@ -76,7 +76,7 @@ router.delete('/eno/:id', auth, requirePerm('statistiques.gerer_eno'), (req, res
 
 /* Salles d'un ENO (Admin/Directeur, ou Chargé de scolarité de l'ENO) */
 function peutGererSalles(req, db, enoId) {
-  return GESTION.includes(req.user.role) || (req.user.perso && peut(req.user, 'statistiques.gerer_eno')) || (req.user.role === 'CHARGE_SCOLARITE' && req.user.eno_id === Number(enoId));
+  return (GESTION.includes(req.user.role) && peut(req.user, 'statistiques.gerer_eno')) || delegue(req.user, 'statistiques.gerer_eno') || (req.user.role === 'CHARGE_SCOLARITE' && req.user.eno_id === Number(enoId));
 }
 router.post('/eno/:id/salles', auth, (req, res) => {
   const db = getDb();

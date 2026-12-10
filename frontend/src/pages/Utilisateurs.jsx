@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../lib/api';
 import toast from 'react-hot-toast';
 import { Plus, RefreshCw, UserX, UserCheck, Edit, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { peut } from '../lib/permissions';
+import { peut, delegue } from '../lib/permissions';
 import ModalProfil from '../components/ModalProfil';
 
 const ROLES = ['RECTEUR', 'VICE_RECTEUR', 'DIRECTEUR', 'DIRECTEUR_DES', 'DIRECTEUR_DEVES', 'COORDONNATEUR', 'CHEF_SERVICE', 'CHEF_DIV_TECHNOPEDAGOGIE', 'CHEF_DIV_EVALUATION', 'RESPONSABLE_POLE', 'RESPONSABLE_PEDAGOGIQUE', 'RESPONSABLE_FORMATION', 'CHARGE_SCOLARITE', 'MEMBRE_POLE', 'SCOLARITE', 'ENSEIGNANT', 'ETUDIANT', 'ADMIN_PORTAIL'];
@@ -124,11 +125,11 @@ function ModalResetPassword({ user, onClose, onDone }) {
 
 // Réservés à la direction : jamais proposés à un profil délégué (le serveur refuse aussi)
 const ROLES_SENSIBLES = ['ADMIN_PORTAIL', 'COORDONNATEUR', 'DIRECTEUR', 'DIRECTEUR_DES', 'DIRECTEUR_DEVES', 'RECTEUR', 'VICE_RECTEUR'];
-const compteReserve = (me, role) => !!me?.perso && (!ROLES.includes(role) || ROLES_SENSIBLES.includes(role));
+const compteReserve = (me, role) => delegue(me, 'utilisateurs.gerer') && (!ROLES.includes(role) || ROLES_SENSIBLES.includes(role));
 
 function ModalUser({ me, poles, enos = [], profils: tousProfils = [], user: editUser, onClose, onSaved }) {
   const rolesPermis = ROLES.filter(r => !compteReserve(me, r));
-  const profils = me?.perso ? [] : tousProfils;
+  const profils = delegue(me, 'utilisateurs.gerer') ? [] : tousProfils;
   const [form, setForm] = useState(editUser ? {
     nom: editUser.nom, prenom: editUser.prenom || '', email: editUser.email,
     role: editUser.role, pole_id: editUser.pole_id || '', eno_id: editUser.eno_id || '', service: editUser.service || '',
@@ -336,7 +337,8 @@ export default function Utilisateurs() {
           <div className="flex items-center gap-2 mb-3 flex-wrap">
             <h2 className="font-semibold text-slate-800">🎭 Profils et permissions</h2>
             <span className="text-xs text-slate-400">({profils.length})</span>
-            <button onClick={() => setProfilModal('new')} className="ml-auto text-sm font-semibold text-blue-700 border border-blue-200 bg-white rounded-lg px-2.5 py-1 hover:bg-blue-50 flex items-center gap-1">
+            <Link to="/roles" className="ml-auto text-sm text-blue-700 hover:underline">Modifier les rôles d'origine</Link>
+            <button onClick={() => setProfilModal('new')} className="text-sm font-semibold text-blue-700 border border-blue-200 bg-white rounded-lg px-2.5 py-1 hover:bg-blue-50 flex items-center gap-1">
               <Plus size={13} /> Nouveau profil
             </button>
           </div>
@@ -418,7 +420,7 @@ export default function Utilisateurs() {
                         🔓
                       </button>
                     )}
-                    {u.id !== me?.id && !me?.perso && (
+                    {u.id !== me?.id && !delegue(me, 'utilisateurs.gerer') && (
                       <button onClick={() => toggleActif(u)} className={`p-1.5 rounded ${u.actif ? 'text-red-500 hover:bg-red-50' : 'text-green-600 hover:bg-green-50'}`} title={u.actif ? 'Désactiver' : 'Réactiver'}>
                         {u.actif ? <UserX size={15} /> : <UserCheck size={15} />}
                       </button>

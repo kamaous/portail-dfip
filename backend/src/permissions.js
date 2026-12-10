@@ -1,8 +1,9 @@
 /* ===== RBAC — PERMISSIONS DU PORTAIL =====
    Deux familles de comptes :
    - RÔLES STANDARDS (Directeur, Chef de division, Responsable…) : leurs droits sont
-     ceux du catalogue ci-dessous (« roles »). Ils reproduisent les règles métier et ne
-     se modifient pas depuis l'interface.
+     ceux du catalogue ci-dessous (« roles »), sauf si l'administrateur les a changés dans la
+     page « Rôles et permissions » (table roles_droits). Administrateur et Coordonnateur sont
+     verrouillés. Un rôle non modifié suit exactement les règles d'origine.
    - PROFILS créés par l'administrateur avec leurs propres permissions (profils.permissions
      non nul). Principe : TOUT CE QUI N'EST PAS COCHÉ EST REFUSÉ. Leur rôle interne est
      « PROFIL », inconnu des contrôles par rôle, qui refusent donc par défaut.
@@ -25,7 +26,7 @@ const TOUS = [...ROLES, ...Object.values(ROLE_ALIAS)];
 const CATALOGUE = [
   { module: 'general', label: 'Général', permissions: [
     ['tableau.voir', 'Voir le tableau de bord', METIER],
-    ['tableau.exporter', 'Exporter les statistiques (Excel)', ['RECTEUR', 'VICE_RECTEUR', 'DIRECTEUR', 'CHEF_SERVICE', 'CHEF_DIV_TECHNOPEDAGOGIE', 'CHEF_DIV_EVALUATION', 'ADMIN_PORTAIL']],
+    ['tableau.exporter', 'Exporter les statistiques (Excel)', ['DIRECTEUR', 'CHEF_SERVICE', 'CHEF_DIV_TECHNOPEDAGOGIE', 'CHEF_DIV_EVALUATION', 'ADMIN_PORTAIL']],
     ['resume.voir', 'Voir le Résumé et le rapport PDF', METIER],
     ['prevision.voir', 'Voir la Prévision', METIER],
     ['taches.voir', 'Utiliser les tâches', METIER],
@@ -91,13 +92,30 @@ function normaliser(liste) {
   return [...PAR_CODE.keys()].filter(c => s.has(c)); // ordre stable du catalogue
 }
 
-// Permissions d'un rôle standard (son rôle propre + son alias : DES = Directeur)
+// Permissions D'ORIGINE d'un rôle standard (son rôle propre + son alias : DES = Directeur)
 function permissionsRole(role) {
   const cible = ROLE_ALIAS[role];
   return [...PAR_CODE.values()].filter(p => p.roles.includes(role) || (cible && p.roles.includes(cible))).map(p => p.code);
 }
 
-/* Droits d'un compte : { role, roleBase, profil, perso, permissions:Set, perimetre }
+const ROLES_VERROUILLES = ['ADMIN_PORTAIL', 'COORDONNATEUR']; // jamais modifiables : l'administrateur ne peut pas se bloquer
+const ROLES_POLE = ['RESPONSABLE_POLE', 'RESPONSABLE_PEDAGOGIQUE', 'RESPONSABLE_FORMATION', 'MEMBRE_POLE'];
+
+// Droits EFFECTIFS d'un rôle : ceux d'origine, ou ceux choisis par l'administrateur.
+// ajouts / retraits = différences avec l'origine (vides si le rôle n'est pas modifié).
+function droitsRole(db, role) {
+  const origine = permissionsRole(role);
+  const vide = { origine, permissions: origine, modifie: false, ajouts: new Set(), retraits: new Set() };
+  if (ROLES_VERROUILLES.includes(role)) return vide;
+  const ligne = db.prepare('SELECT permissions FROM roles_droits WHERE role = ?').get(role);
+  if (!ligne) return vide;
+  let liste;
+  try { liste = normaliser(JSON.parse(ligne.permissions)); } catch { return vide; }
+  return { origine, permissions: liste, modifie: true,
+    ajouts: new Set(liste.filter(p => !origine.includes(p))), retraits: new Set(origine.filter(p => !liste.includes(p))) };
+}
+
+/* Droits d'un compte : { role, roleBase, profil, perso, permissions:Set, perimetre, ajouts:Set, retraits:Set }
    Renvoie null si le profil n'existe plus ou est désactivé (sauf si tolerant). */
 function resoudreDroits(db, user, tolerant = false) {
   let roleBase = user.role;
@@ -110,14 +128,19 @@ function resoudreDroits(db, user, tolerant = false) {
       let liste = [];
       try { liste = JSON.parse(profil.permissions); } catch { /* illisible : aucun droit */ }
       return { role: ROLE_PROFIL, roleBase: ROLE_PROFIL, profil, perso: true,
-        permissions: new Set(normaliser(liste)), perimetre: profil.perimetre === 'TOUS' ? 'TOUS' : 'POLE' };
+        permissions: new Set(normaliser(liste)), perimetre: profil.perimetre === 'TOUS' ? 'TOUS' : 'POLE',
+        ajouts: new Set(), retraits: new Set() };
     }
   }
+  const d = droitsRole(db, roleBase);
   return { role: ROLE_ALIAS[roleBase] || roleBase, roleBase, profil, perso: false,
-    permissions: new Set(permissionsRole(roleBase)), perimetre: null };
+    permissions: new Set(d.permissions), perimetre: null, ajouts: d.ajouts, retraits: d.retraits };
 }
 
 const peut = (user, perm) => !!user?.permissions?.has?.(perm);
+// Permission accordée EN PLUS des règles d'origine : profil à permissions, ou rôle modifié
+const delegue = (user, perm) => peut(user, perm) && (!!user.perso || !!user.ajouts?.has(perm));
+const rolePole = (user) => ROLES_POLE.includes(user?.role);
 
 function requirePerm(...perms) {
   return (req, res, next) => {
@@ -129,9 +152,12 @@ function requirePerm(...perms) {
 
 /* ---- Périmètre de pôle des profils (-1 = profil limité à un pôle mais compte sans pôle) ---- */
 const poleImpose = (user) => (user?.perso && user.perimetre === 'POLE') ? (user.pole_id || -1) : null;
-function horsPerimetre(user, pole_id) {
+// perms : permission(s) exercée(s). Un rôle de pôle ne les exerce que dans SON pôle quand
+// elles lui ont été ajoutées par l'administrateur.
+function horsPerimetre(user, pole_id, ...perms) {
   const p = poleImpose(user);
-  return p !== null && Number(pole_id) !== p;
+  if (p !== null) return Number(pole_id) !== p;
+  return rolePole(user) && perms.some(x => user.ajouts?.has(x)) && Number(pole_id) !== Number(user.pole_id || -1);
 }
 
 /* ---- Accès aux API d'un profil : module → permissions (au moins une). Absent = refusé. ---- */
@@ -154,26 +180,37 @@ const ACCES = [
   ['/api/moodle', ['moodle.lier', 'moodle.voir_tout']],
 ];
 const sousChemin = (url, p) => url === p || url.startsWith(p.endsWith('/') ? p : `${p}/`);
+const regleAcces = (url) => ACCES.find(([p]) => sousChemin(url, p));
+const urlDe = (req) => req.originalUrl.split('?')[0].toLowerCase().replace(/\/{2,}/g, '/');
+const regleOk = ([, perms, enLecture = []], req, liste) => [...perms, ...(req.method === 'GET' ? enLecture : [])].some(p => liste.has(p));
 function accesProfil(user, req) {
-  const url = req.originalUrl.split('?')[0].toLowerCase().replace(/\/{2,}/g, '/');
+  const url = urlDe(req);
   if (LIBRES.some(p => sousChemin(url, p))) return true;
-  const regle = ACCES.find(([p]) => sousChemin(url, p));
-  if (!regle) return false;
-  const [, perms, enLecture = []] = regle;
-  return [...perms, ...(req.method === 'GET' ? enLecture : [])].some(p => peut(user, p));
+  const regle = regleAcces(url);
+  return !!regle && regleOk(regle, req, user.permissions);
+}
+
+// Rôle modifié : module que le rôle avait à l'origine et que l'administrateur a retiré
+function accesRetire(user, req) {
+  if (!user.retraits?.size) return false;
+  const regle = regleAcces(urlDe(req));
+  if (!regle || regleOk(regle, req, user.permissions)) return false;
+  return regleOk(regle, req, new Set([...user.permissions, ...user.retraits].filter(p => !user.ajouts.has(p))));
 }
 
 // Comptes actifs à prévenir : le rôle standard concerné + les profils qui ont la permission
 function comptesAvec(db, roleStandard, perm, pole_id) {
   return db.prepare('SELECT * FROM users WHERE actif = 1 AND supprime_le IS NULL').all().filter(u => {
-    if (u.role === roleStandard) return true;
-    if (ROLES.includes(u.role)) return false;
     const d = resoudreDroits(db, u);
     if (!d) return false;
-    if (!d.perso) return d.roleBase === roleStandard;
+    if (!d.perso) {
+      if (d.retraits.has(perm)) return false;
+      if (d.ajouts.has(perm)) return !ROLES_POLE.includes(d.role) || u.pole_id === pole_id;
+      return d.roleBase === roleStandard;
+    }
     return d.permissions.has(perm) && (d.perimetre === 'TOUS' || u.pole_id === pole_id);
   });
 }
 
-module.exports = { CATALOGUE, ROLE_PROFIL, normaliser, permissionsRole, resoudreDroits, peut, requirePerm,
-  poleImpose, horsPerimetre, accesProfil, comptesAvec };
+module.exports = { CATALOGUE, ROLE_PROFIL, ROLES_VERROUILLES, normaliser, permissionsRole, droitsRole, resoudreDroits,
+  peut, delegue, rolePole, requirePerm, poleImpose, horsPerimetre, accesProfil, accesRetire, comptesAvec };

@@ -1,7 +1,7 @@
 const express = require('express');
 const { getDb } = require('../db/connection');
 const { auth, hasRole } = require('../middleware/auth');
-const { peut, requirePerm, poleImpose, horsPerimetre, comptesAvec } = require('../permissions');
+const { peut, requirePerm, rolePole, poleImpose, horsPerimetre, comptesAvec } = require('../permissions');
 const { notifierConcernes } = require('../services/notify');
 const { sendEmail } = require('../services/email');
 const { ROLES_RESTREINTS } = require('../config');
@@ -98,7 +98,7 @@ router.get('/', auth, (req, res) => {
 
 // PUT /api/tutorat/demarrage-global — date de démarrage globale du tutorat (par année)
 router.put('/demarrage-global', auth, requirePerm('tutorat.valider'), (req, res) => {
-  if (poleImpose(req.user) !== null) return res.status(403).json({ error: 'Date commune à tous les pôles : réservée aux profils sans limite de pôle.' });
+  if (poleImpose(req.user) !== null || (rolePole(req.user) && req.user.ajouts.has('tutorat.valider'))) return res.status(403).json({ error: 'Date commune à tous les pôles : réservée aux profils sans limite de pôle.' });
   const { annee_id, date } = req.body;
   if (!annee_id) return res.status(400).json({ error: 'annee_id requis' });
   const db = getDb();
@@ -169,7 +169,7 @@ router.post('/', auth, creationAutorisee, (req, res) => {
 
   // Le Responsable de formation ne crée que pour SON pôle
   const estRFCreation = req.user.role === 'RESPONSABLE_FORMATION';
-  if ((estRFCreation && req.user.pole_id !== parseInt(b.pole_id)) || horsPerimetre(req.user, b.pole_id)) {
+  if ((estRFCreation && req.user.pole_id !== parseInt(b.pole_id)) || horsPerimetre(req.user, b.pole_id, 'tutorat.creer')) {
     return res.status(403).json({ error: 'Vous ne pouvez créer des fiches que pour votre pôle.' });
   }
 
@@ -217,7 +217,7 @@ router.post('/:id/valider', auth, requirePerm('tutorat.valider'), (req, res) => 
   const db = getDb();
   const t = db.prepare('SELECT * FROM tutorat WHERE id = ?').get(req.params.id);
   if (!t) return res.status(404).json({ error: 'Fiche introuvable' });
-  if (horsPerimetre(req.user, t.pole_id)) return res.status(403).json({ error: HORS_PERIMETRE });
+  if (horsPerimetre(req.user, t.pole_id, 'tutorat.valider')) return res.status(403).json({ error: HORS_PERIMETRE });
   if (t.statut_fiche !== 'SOUMISE') return res.status(409).json({ error: 'Cette fiche a déjà été traitée' });
 
   db.prepare("UPDATE tutorat SET statut_fiche = ?, valide_par = ?, date_validation = datetime('now'), updated_at = datetime('now') WHERE id = ?")
@@ -244,9 +244,9 @@ router.put('/:id', auth, (req, res) => {
   const prev = db.prepare('SELECT * FROM tutorat WHERE id = ?').get(req.params.id);
   if (!prev) return res.status(404).json({ error: 'Fiche introuvable' });
 
-  if (horsPerimetre(req.user, prev.pole_id)) return res.status(403).json({ error: HORS_PERIMETRE });
+  if (horsPerimetre(req.user, prev.pole_id, 'tutorat.suivre', 'tutorat.creer')) return res.status(403).json({ error: HORS_PERIMETRE });
   const estChef = peut(req.user, 'tutorat.suivre');
-  const estCreateurRF = (hasRole(req.user, 'RESPONSABLE_FORMATION') || peut(req.user, 'tutorat.creer')) && prev.created_by === req.user.id;
+  const estCreateurRF = !req.user.retraits.has('tutorat.creer') && (hasRole(req.user, 'RESPONSABLE_FORMATION') || peut(req.user, 'tutorat.creer')) && prev.created_by === req.user.id;
   if (!estChef && !estCreateurRF) {
     return res.status(403).json({ error: 'Modification réservée aux Chefs de division, à la Direction et au créateur de la fiche.' });
   }
@@ -334,7 +334,7 @@ router.post('/:id/signaler-retard', auth, requirePerm('tutorat.suivre'), (req, r
   const db = getDb();
   const t = db.prepare('SELECT * FROM tutorat WHERE id = ?').get(req.params.id);
   if (!t) return res.status(404).json({ error: 'Fiche introuvable' });
-  if (horsPerimetre(req.user, t.pole_id)) return res.status(403).json({ error: HORS_PERIMETRE });
+  if (horsPerimetre(req.user, t.pole_id, 'tutorat.suivre', 'tutorat.supprimer')) return res.status(403).json({ error: HORS_PERIMETRE });
 
   const filiere = t.formation_id ? db.prepare('SELECT nom FROM formations WHERE id = ?').get(t.formation_id) : null;
   const { description, consequence_tutorat, consequence_calendrier } = req.body;
@@ -369,7 +369,7 @@ router.delete('/:id', auth, requirePerm('tutorat.supprimer'), (req, res) => {
   const db = getDb();
   const t = db.prepare('SELECT id, activite_id, pole_id FROM tutorat WHERE id = ?').get(req.params.id);
   if (!t) return res.status(404).json({ error: 'Fiche introuvable' });
-  if (horsPerimetre(req.user, t.pole_id)) return res.status(403).json({ error: HORS_PERIMETRE });
+  if (horsPerimetre(req.user, t.pole_id, 'tutorat.suivre', 'tutorat.supprimer')) return res.status(403).json({ error: HORS_PERIMETRE });
   if (t.activite_id) {
     return res.status(409).json({ error: 'Fiche liée au Planning annuel : supprimez l\'activité dans le planning.' });
   }

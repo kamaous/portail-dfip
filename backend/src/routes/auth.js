@@ -20,6 +20,8 @@ function userPourFront(user, db) {
     permissions: d ? [...d.permissions] : [],
     perso: !!d?.perso,
     perimetre: d?.perimetre || null,
+    ajouts: d ? [...d.ajouts] : [],
+    retraits: d ? [...d.retraits] : [],
   };
 }
 const { auth } = require('../middleware/auth');

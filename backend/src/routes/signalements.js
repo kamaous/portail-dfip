@@ -1,7 +1,7 @@
 const express = require('express');
 const { getDb } = require('../db/connection');
 const { auth, hasRole } = require('../middleware/auth');
-const { peut, requirePerm, poleImpose, horsPerimetre } = require('../permissions');
+const { peut, rolePole, requirePerm, poleImpose, horsPerimetre } = require('../permissions');
 const { sendEmail } = require('../services/email');
 const { emailWrapper } = require('../services/notify');
 
@@ -90,12 +90,15 @@ router.get('/', auth, (req, res) => {
   if (req.user.perso) {
     if (!peut(req.user, 'signalements.traiter')) { sql += ' AND s.signale_par = ?'; params.push(req.user.id); }
     else if (poleImpose(req.user) !== null) { sql += ' AND s.pole_id = ?'; params.push(poleImpose(req.user)); }
+  } else if (req.user.ajouts.has('signalements.traiter')) {
+    if (rolePole(req.user)) { sql += ' AND s.pole_id = ?'; params.push(req.user.pole_id || -1); }
   } else if (req.user.role === 'RESPONSABLE_FORMATION') {
     sql += ' AND s.signale_par = ?'; params.push(req.user.id);
   } else if (req.user.role === 'RESPONSABLE_PEDAGOGIQUE' && req.user.pole_id) {
     sql += ' AND s.pole_id = ?'; params.push(req.user.pole_id);
   } else if (!['DIRECTEUR', 'ADMIN_PORTAIL', 'CHEF_SERVICE', 'CHEF_DIV_TECHNOPEDAGOGIE', 'CHEF_DIV_EVALUATION', 'RESPONSABLE_POLE'].includes(req.user.role)) {
-    return res.json([]);
+    if (!req.user.ajouts.has('signalements.creer')) return res.json([]);
+    sql += ' AND s.signale_par = ?'; params.push(req.user.id);
   }
   sql += " ORDER BY CASE s.statut WHEN 'OUVERT' THEN 0 ELSE 1 END, s.created_at DESC";
   res.json(db.prepare(sql).all(...params));
@@ -110,7 +113,7 @@ router.post('/:id/traiter', auth, requirePerm('signalements.traiter'), (req, res
   const s = db.prepare('SELECT * FROM signalements WHERE id = ?').get(req.params.id);
   if (!s) return res.status(404).json({ error: 'Signalement introuvable' });
   if (s.statut === 'TRAITE') return res.status(409).json({ error: 'Déjà traité' });
-  if ((req.user.role === 'RESPONSABLE_PEDAGOGIQUE' && s.pole_id && req.user.pole_id !== s.pole_id) || horsPerimetre(req.user, s.pole_id)) {
+  if ((req.user.role === 'RESPONSABLE_PEDAGOGIQUE' && s.pole_id && req.user.pole_id !== s.pole_id) || horsPerimetre(req.user, s.pole_id, 'signalements.traiter')) {
     return res.status(403).json({ error: 'Vous ne traitez que les signalements de votre pôle.' });
   }
 

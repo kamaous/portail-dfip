@@ -3,7 +3,7 @@ import api from '../lib/api';
 import toast from 'react-hot-toast';
 import { Plus, ClipboardCheck, Trash2, Calendar, Gavel, LayoutGrid, GanttChartSquare, List, CheckSquare } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { peut, limitePole } from '../lib/permissions';
+import { peut, limitePole, delegue, rolePole } from '../lib/permissions';
 import { SelecteurCursus, NIVEAUX, CalendrierMois } from './Tutorat';
 import { BoutonSignaler, PanneauSignalements } from '../components/Signalements';
 import PlageDates from '../components/PlageDates';
@@ -146,7 +146,7 @@ function LigneFormationEvaluation({ ligne, index, formations, formationsExclues,
    chaque formation obtient sa propre évaluation (fiche éclatée), avec sa propre
    période — les autres champs (année, type, session, créneau horaire) sont partagés. */
 function ModalEvaluation({ poles, promotions, annees, user, defaultDate, onClose, onCreated }) {
-  const estRF = user?.role === 'RESPONSABLE_FORMATION' || limitePole(user); // pôle verrouillé pour le Responsable de formation
+  const estRF = user?.role === 'RESPONSABLE_FORMATION' || limitePole(user, 'evaluations.creer'); // pôle verrouillé pour le Responsable de formation
   const [form, setForm] = useState({
     annee_id: annees.find(a => a.active)?.id || '',
     pole_id: estRF && user?.pole_id ? String(user.pole_id) : '',
@@ -447,12 +447,12 @@ export default function Evaluations() {
   // Création + dates : Responsable pédagogique du pôle (les RF consultent et signalent)
   // Création : Responsable de FORMATION (le Responsable pédagogique délibère, il ne crée pas)
   const canCreate = peut(user, 'evaluations.creer');
-  const estRF = user?.role === 'RESPONSABLE_FORMATION' || (user?.perso && canCreate);
-  const peutSignaler = user?.role === 'RESPONSABLE_FORMATION' || (user?.perso && peut(user, 'signalements.creer'));
+  const estRF = (user?.role === 'RESPONSABLE_FORMATION' && canCreate) || delegue(user, 'evaluations.creer');
+  const peutSignaler = (user?.role === 'RESPONSABLE_FORMATION' && peut(user, 'signalements.creer')) || delegue(user, 'signalements.creer');
   // Délibérations : SEULS les Responsables pédagogiques des pôles
   const canDelib = peut(user, 'evaluations.deliberer');
   // Profil à permissions : le serveur a déjà limité la liste à son périmètre
-  const monPole = (poleId) => user?.perso || poleId === user?.pole_id;
+  const monPole = (poleId) => user?.perso || (delegue(user, 'evaluations.deliberer') && !rolePole(user)) || poleId === user?.pole_id;
 
   // Vue limitée au pôle : responsables de formation uniquement
   // (Directeurs de pôle et Responsables pédagogiques voient TOUS les pôles)
