@@ -339,7 +339,7 @@ function ModalLiaison({ plateforme, onClose, onDone }) {
             <label htmlFor="m-url" className="text-sm font-medium text-slate-700 block mb-1">Adresse du Moodle *</label>
             <input id="m-url" type="text" required disabled={!!plateforme} value={f.url} onChange={e => setF(x => ({ ...x, url: e.target.value }))} placeholder="https://moodle.unchk.sn" />
             {!plateforme && f.url.trim() && (
-              <a href={`${base}/local/dfipsuivi/index.php`} target="_blank" rel="noreferrer" className="text-xs text-blue-700 hover:underline inline-flex items-center gap-1 mt-1">
+              <a href={`${base}/blocks/ls_training/portail.php`} target="_blank" rel="noreferrer" className="text-xs text-blue-700 hover:underline inline-flex items-center gap-1 mt-1">
                 Obtenir mon code dans ce Moodle <ExternalLink size={11} />
               </a>
             )}

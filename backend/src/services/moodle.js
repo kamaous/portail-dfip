@@ -1,4 +1,4 @@
-/* Accès au rapport d'un Moodle lié (plugin local_dfipsuivi) + chiffrement des codes de liaison.
+/* Accès au rapport d'un Moodle lié (plugin « Suivi des formations », block_ls_training) + chiffrement des codes de liaison.
    Les adresses sont saisies par des utilisateurs : HTTPS seulement, jamais une adresse du
    réseau interne (contrôlée au moment de la connexion), pas de redirection, délai et taille limités. */
 const https = require('https');
@@ -58,7 +58,7 @@ function normaliserUrl(saisie) {
     if (u.port) throw new ErreurMoodle('Adresse Moodle invalide : port non autorisé.');
     if (net.isIP(hote) || !hote.includes('.')) throw new ErreurMoodle('Indiquez le nom du site Moodle (exemple : https://moodle.unchk.sn)');
   }
-  const chemin = u.pathname.replace(/\/(index\.php|my|login|local\/dfipsuivi)(\/.*)?$/i, '').replace(/\/+$/, '');
+  const chemin = u.pathname.replace(/\/(index\.php|my|login|local\/dfipsuivi|blocks\/ls_training)(\/.*)?$/i, '').replace(/\/+$/, '');
   return `${u.origin}${chemin}`;
 }
 
@@ -74,9 +74,20 @@ function resolutionSure(hote, options, cb) {
   });
 }
 
-function rapport(urlBase, code, params = {}) {
+// Plugin unique (block_ls_training 1.5+), puis ancien plugin compagnon s'il est encore en place
+const CHEMINS = ['/blocks/ls_training/portail_api.php', '/local/dfipsuivi/api.php'];
+async function rapport(urlBase, code, params = {}) {
+  try { return await appeler(urlBase + CHEMINS[0], code, params); } catch (e) {
+    if (!e.pageAbsente) throw e;
+    return appeler(urlBase + CHEMINS[1], code, params);
+  }
+}
+
+function appeler(adresse, code, params) {
   const corps = new URLSearchParams({ ...Object.fromEntries(Object.entries(params).filter(([, v]) => v)), key: code }).toString();
-  const u = new URL(`${urlBase}/local/dfipsuivi/api.php`);
+  const u = new URL(adresse);
+  // Réponse qui ne vient pas du plugin : il n'est pas installé à cette adresse
+  const absente = (message) => Object.assign(new ErreurMoodle(message), { pageAbsente: true });
   return new Promise((resolve, reject) => {
     const req = (u.protocol === 'https:' ? https : http).request(u, {
       method: 'POST', lookup: resolutionSure, agent: false,
@@ -91,7 +102,7 @@ function rapport(urlBase, code, params = {}) {
         morceaux.push(m);
       });
       res.on('end', () => {
-        if (res.statusCode >= 300 && res.statusCode < 400) return reject(new ErreurMoodle('Ce site redirige vers une autre adresse : copiez l\'adresse exacte affichée dans Moodle.'));
+        if (res.statusCode >= 300 && res.statusCode < 400) return reject(absente('Ce site redirige vers une autre adresse : copiez l\'adresse exacte affichée dans Moodle.'));
         let json;
         try { json = JSON.parse(Buffer.concat(morceaux).toString('utf8')); } catch { /* traité plus bas */ }
         if (json?.error || json?.errorcode) {
@@ -100,8 +111,8 @@ function rapport(urlBase, code, params = {}) {
           }
           return reject(new ErreurMoodle(`Réponse de Moodle : ${String(json.error || json.errorcode).slice(0, 300)}`));
         }
-        if (res.statusCode === 404) return reject(new ErreurMoodle('Le plugin de liaison (local_dfipsuivi) n\'est pas installé sur ce Moodle.'));
-        if (res.statusCode !== 200 || !json?.site) return reject(new ErreurMoodle('Réponse inattendue de ce site : vérifiez l\'adresse Moodle.'));
+        if (res.statusCode === 404) return reject(absente('Le plugin « Suivi des formations » (version 1.5 ou plus récente) n\'est pas installé sur ce Moodle.'));
+        if (res.statusCode !== 200 || !json?.site) return reject(absente('Réponse inattendue de ce site : vérifiez l\'adresse Moodle.'));
         resolve(json);
       });
     });
