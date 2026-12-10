@@ -643,6 +643,34 @@ function runMigrations() {
     );
   `);
 
+  // RBAC : permissions propres d'un profil (JSON ; NULL = ancien fonctionnement, droits du
+  // rôle de base) et périmètre (POLE = le pôle du compte, TOUS = tous les pôles)
+  addColumns('profils', { permissions: 'TEXT', perimetre: 'TEXT', modele_role: 'TEXT' });
+
+  // Évaluation créée par un responsable : à valider par le Chef division DFE.
+  // Les évaluations existantes sont toutes considérées validées.
+  addColumns('sessions_examen', {
+    statut_fiche: "TEXT NOT NULL DEFAULT 'VALIDEE'", // SOUMISE | VALIDEE
+    valide_par: 'INTEGER',
+    date_validation: 'TEXT',
+  });
+
+  // Plateformes Moodle liées par un utilisateur (jeton d'accès CHIFFRÉ)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS moodle_liaisons (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      nom TEXT NOT NULL,
+      url TEXT NOT NULL,
+      jeton TEXT NOT NULL,
+      compte_moodle TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (user_id, url),
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    );
+  `);
+
   // Paramètres de plateforme (clé → valeur) — ex : contrainte_plages ('0'|'1'),
   // pilotée par le Directeur DES
   db.exec(`

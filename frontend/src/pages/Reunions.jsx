@@ -135,7 +135,7 @@ export default function Reunions() {
 
   function load() {
     setLoading(true);
-    Promise.all([api.get('/reunions'), api.get('/users')])
+    Promise.all([api.get('/reunions'), api.get('/users').catch(() => ({ data: [] }))])
       .then(([r, u]) => { setReunions(r.data); setUsers(u.data); })
       .finally(() => setLoading(false));
   }

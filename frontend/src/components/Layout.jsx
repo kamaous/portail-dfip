@@ -5,12 +5,26 @@ import {
   LayoutDashboard, Users, CheckSquare, BookOpen, ClipboardList,
   AlertTriangle, Bell, LogOut, Settings,
   Building2, Calendar, ClipboardCheck, CalendarOff, Video,
-  PanelLeftClose, PanelLeftOpen, GanttChartSquare, Gauge, BarChart3, Menu, CalendarClock
+  PanelLeftClose, PanelLeftOpen, GanttChartSquare, Gauge, BarChart3, Menu, CalendarClock, GraduationCap
 } from 'lucide-react';
+
+// Menu d'un profil à permissions propres : [permission, adresse, icône, libellé]
+const MENU_PROFIL = [
+  ['tableau.voir', '/', LayoutDashboard, 'Tableau de bord'], ['resume.voir', '/resume', Gauge, 'Résumé'],
+  ['statistiques.voir', '/statistiques', BarChart3, 'Statistiques'], ['taches.voir', '/taches', CheckSquare, 'Tâches'],
+  ['planning.voir', '/planning', GanttChartSquare, 'Planning annuel'], ['prevision.voir', '/prevision', CalendarClock, 'Prévision'],
+  ['tutorat.voir', '/tutorat', BookOpen, 'Tutorat'], ['evaluations.voir', '/evaluations', ClipboardCheck, 'Évaluations'],
+  ['moodle.lier|moodle.voir_tout', '/moodle', GraduationCap, 'Suivi Moodle'],
+  ['incidents.voir', '/incidents', AlertTriangle, 'Incidents'], ['reunions.voir', '/reunions', Video, 'Réunions'],
+  ['calendrier.voir', '/calendrier-academique', CalendarOff, 'Fériés & Vacances'],
+  ['utilisateurs.voir', '/utilisateurs', Users, 'Utilisateurs'], ['referentiel.voir', '/referentiel', Building2, 'Référentiel'],
+  ['connexions.voir', '/connexions', Settings, 'Connexions'],
+];
 
 // Rôles « visiteurs » : lecture seule du planning annuel uniquement
 const ROLES_VISITEURS = ['RECTEUR', 'VICE_RECTEUR', 'DIRECTEUR_DES', 'SCOLARITE', 'MEMBRE_POLE', 'ENSEIGNANT', 'ETUDIANT'];
 import NotifPanel from './NotifPanel';
+import { peut } from '../lib/permissions';
 
 const ROLE_COLORS = {
   DIRECTEUR: 'bg-purple-100 text-purple-800',
@@ -154,7 +168,11 @@ export default function Layout({ children }) {
 
         {/* Navigation — un clic sur un lien referme le tiroir mobile */}
         <nav onClick={() => setMobileOpen(false)} className={`flex-1 overflow-y-auto nav-scroll py-3 space-y-1 px-3 ${open ? 'md:px-3' : 'md:px-2'}`}>
-          {ROLES_VISITEURS.includes(user?.role) ? (
+          {user?.perso ? (
+            MENU_PROFIL.filter(([p]) => peut(user, ...p.split('|'))).map(([, to, icon, label]) => (
+              <NavItem key={to} to={to} icon={icon} label={label} end={to === '/'} open={open} />
+            ))
+          ) : ROLES_VISITEURS.includes(user?.role) ? (
             <>
               {/* Visiteur : consultation du planning annuel (+ validation référentiel pour le Vice-Recteur) */}
               <SectionTitle open={open}>Consultation</SectionTitle>
@@ -189,6 +207,7 @@ export default function Layout({ children }) {
           <NavItem to="/prevision" icon={CalendarClock} label="Prévision" open={open} />
           <NavItem to="/tutorat" icon={BookOpen} label="Tutorat" open={open} />
           <NavItem to="/evaluations" icon={ClipboardCheck} label="Évaluations" open={open} />
+          {peut(user, 'moodle.lier', 'moodle.voir_tout') && <NavItem to="/moodle" icon={GraduationCap} label="Suivi Moodle" open={open} />}
           <NavItem to="/incidents" icon={AlertTriangle} label="Incidents" open={open} />
           <NavItem to="/reunions" icon={Video} label="Réunions" open={open} />
           <NavItem to="/calendrier-academique" icon={CalendarOff} label="Fériés & Vacances" open={open} />

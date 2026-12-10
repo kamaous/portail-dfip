@@ -1,6 +1,7 @@
 const express = require('express');
 const { getDb } = require('../db/connection');
 const { auth, requireRole } = require('../middleware/auth');
+const { requirePerm } = require('../permissions');
 
 const router = express.Router();
 
@@ -13,7 +14,7 @@ router.get('/feries', auth, (req, res) => {
 });
 
 // POST /api/calendrier-academique/feries (Directeur + Admin)
-router.post('/feries', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.post('/feries', auth, requirePerm('calendrier.gerer'), (req, res) => {
   const { date, libelle, recurrent } = req.body;
   if (!date || !libelle) return res.status(400).json({ error: 'Date et libellé requis' });
   const db = getDb();
@@ -25,7 +26,7 @@ router.post('/feries', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, re
 });
 
 // DELETE /api/calendrier-academique/feries/:id
-router.delete('/feries/:id', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.delete('/feries/:id', auth, requirePerm('calendrier.gerer'), (req, res) => {
   getDb().prepare('DELETE FROM jours_feries WHERE id = ?').run(req.params.id);
   res.json({ message: 'Jour férié supprimé' });
 });

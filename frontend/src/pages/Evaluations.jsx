@@ -3,9 +3,11 @@ import api from '../lib/api';
 import toast from 'react-hot-toast';
 import { Plus, ClipboardCheck, Trash2, Calendar, Gavel, LayoutGrid, GanttChartSquare, List, CheckSquare } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { peut, limitePole } from '../lib/permissions';
 import { SelecteurCursus, NIVEAUX, CalendrierMois } from './Tutorat';
 import { BoutonSignaler, PanneauSignalements } from '../components/Signalements';
 import PlageDates from '../components/PlageDates';
+import InvitationFiche from '../components/InvitationFiche';
 import { useNavigate } from 'react-router-dom';
 import { GRAVITE_COULEUR } from './Tutorat';
 
@@ -144,7 +146,7 @@ function LigneFormationEvaluation({ ligne, index, formations, formationsExclues,
    chaque formation obtient sa propre évaluation (fiche éclatée), avec sa propre
    période — les autres champs (année, type, session, créneau horaire) sont partagés. */
 function ModalEvaluation({ poles, promotions, annees, user, defaultDate, onClose, onCreated }) {
-  const estRF = user?.role === 'RESPONSABLE_FORMATION'; // pôle verrouillé pour le Responsable de formation
+  const estRF = user?.role === 'RESPONSABLE_FORMATION' || limitePole(user); // pôle verrouillé pour le Responsable de formation
   const [form, setForm] = useState({
     annee_id: annees.find(a => a.active)?.id || '',
     pole_id: estRF && user?.pole_id ? String(user.pole_id) : '',
@@ -205,7 +207,7 @@ function ModalEvaluation({ poles, promotions, annees, user, defaultDate, onClose
       .filter(x => x.erreur);
     const succes = lignes.length - echecs.length;
 
-    if (succes > 0) { toast.success(`${succes} évaluation(s) enregistrée(s) — concernés notifiés`); onCreated(); }
+    if (succes > 0) { toast.success(`${succes} évaluation(s) enregistrée(s) — concernés notifiés`); onCreated(resultats.filter(r => r.status === 'fulfilled').map(r => r.value.data.id)); }
     resultats.forEach(r => { if (r.status === 'fulfilled' && r.value.data?.avertissement) toast(r.value.data.avertissement, { icon: '⚠️', duration: 8000 }); });
     if (echecs.length === 0) {
       onClose();
@@ -397,6 +399,19 @@ export default function Evaluations() {
     }
   }
 
+  // Popup : le chef DFE renseigne la fiche juste après l'avoir créée ou validée
+  const [invitation, setInvitation] = useState(null);
+  function inviter(ids) {
+    if (ids?.length && peut(user, 'evaluations.suivre')) { setDetailId(null); setInvitation(prec => [...new Set([...(prec || []), ...ids])]); }
+  }
+  async function valider(id) {
+    try {
+      await api.post(`/evaluations/${id}/valider`);
+      toast.success('Évaluation validée');
+      load(); inviter([id]);
+    } catch (err) { toast.error(err.response?.data?.error || 'Erreur'); }
+  }
+
   function annuler(s) { setMotifModal({ session: s, patch: { etat: 'ANNULE' }, action: 'ANNULATION' }); }
 
   async function del(id) {
@@ -426,21 +441,23 @@ export default function Evaluations() {
   function marquerTerminee(s) { setTerminerModal(s); }
 
   // Suppression : Chef division DFE, Directeur DFIP, Admin (délibérée = Direction seulement)
-  const canDelete = ['CHEF_DIV_EVALUATION', 'DIRECTEUR', 'ADMIN_PORTAIL'].includes(user?.role);
+  const canDelete = peut(user, 'evaluations.supprimer');
   // Suivi : Chef de division DFE
-  const canSuivi = ['CHEF_DIV_EVALUATION', 'DIRECTEUR', 'ADMIN_PORTAIL'].includes(user?.role);
+  const canSuivi = peut(user, 'evaluations.suivre');
   // Création + dates : Responsable pédagogique du pôle (les RF consultent et signalent)
   // Création : Responsable de FORMATION (le Responsable pédagogique délibère, il ne crée pas)
-  const canCreate = ['RESPONSABLE_FORMATION', 'CHEF_DIV_EVALUATION', 'DIRECTEUR', 'ADMIN_PORTAIL'].includes(user?.role);
-  const estRF = user?.role === 'RESPONSABLE_FORMATION';
-  const peutSignaler = user?.role === 'RESPONSABLE_FORMATION';
+  const canCreate = peut(user, 'evaluations.creer');
+  const estRF = user?.role === 'RESPONSABLE_FORMATION' || (user?.perso && canCreate);
+  const peutSignaler = user?.role === 'RESPONSABLE_FORMATION' || (user?.perso && peut(user, 'signalements.creer'));
   // Délibérations : SEULS les Responsables pédagogiques des pôles
-  const canDelib = user?.role === 'RESPONSABLE_PEDAGOGIQUE';
+  const canDelib = peut(user, 'evaluations.deliberer');
+  // Profil à permissions : le serveur a déjà limité la liste à son périmètre
+  const monPole = (poleId) => user?.perso || poleId === user?.pole_id;
 
   // Vue limitée au pôle : responsables de formation uniquement
   // (Directeurs de pôle et Responsables pédagogiques voient TOUS les pôles)
   const ROLES_POLE = ['MEMBRE_POLE', 'RESPONSABLE_FORMATION', 'ENSEIGNANT', 'ETUDIANT'];
-  const poleCodeUser = ROLES_POLE.includes(user?.role) && user?.pole_id
+  const poleCodeUser = (ROLES_POLE.includes(user?.role) || limitePole(user)) && user?.pole_id
     ? poles.find(p => p.id === user.pole_id)?.code || null : null;
   useEffect(() => { if (poleCodeUser) setSegment(poleCodeUser); }, [poleCodeUser]);
 
@@ -465,12 +482,25 @@ export default function Evaluations() {
   // visibles uniquement dans le calendrier (bande pointillée de la vue Planning).
   const affichesFormations = affiches.filter(s => s.formation_id);
   const detail = items.find(s => s.id === detailId);
-  const selectionnables = affiches.filter(s => s.etat_eval === 'EVAL_TERMINEES' && s.delib_etat !== 'TERMINEE' && s.pole_id === user?.pole_id);
+  const selectionnables = affiches.filter(s => s.etat_eval === 'EVAL_TERMINEES' && s.delib_etat !== 'TERMINEE' && monPole(s.pole_id));
+  const aValider = canSuivi ? items.filter(s => s.statut_fiche === 'SOUMISE' && s.etat !== 'ANNULE') : [];
   const toggleSel = id => setSelection(sel => sel.includes(id) ? sel.filter(x => x !== id) : [...sel, id]);
-  const propsCarte = { update, changerDate, annuler, del, demanderSuppression, refuserSuppression, marquerTerminee, canSuivi, canDelib, canDelete, estRF, peutSignaler, userPoleId: user?.pole_id, userRole: user?.role };
+  const propsCarte = { update, changerDate, annuler, del, demanderSuppression, refuserSuppression, marquerTerminee, canSuivi, canDelib, canDelete, estRF, peutSignaler, monPole, userRole: user?.role, onValider: valider };
 
   return (
     <div className="space-y-6">
+      {aValider.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
+          <p className="text-sm font-semibold text-amber-900 mb-2">⏳ {aValider.length} évaluation{aValider.length > 1 ? 's' : ''} à valider</p>
+          <div className="flex gap-2 flex-wrap">
+            {aValider.slice(0, 12).map(s => (
+              <button key={s.id} onClick={() => setDetailId(s.id)} className="bg-white border border-amber-200 rounded-lg px-3 py-1.5 text-xs text-slate-700 hover:border-amber-400">
+                {[s.formation_code || s.formation_nom, s.promotion_code, s.niveau, s.semestre_code, SESSION_CODE[s.session_num]].filter(Boolean).join(' · ')}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-800">Évaluations</h1>
@@ -686,7 +716,8 @@ export default function Evaluations() {
         </div>
       )}
 
-      {modal && <ModalEvaluation poles={poles} promotions={promotions} annees={annees} user={user} defaultDate={modalDate} onClose={() => setModal(false)} onCreated={load} />}
+      {modal && <ModalEvaluation poles={poles} promotions={promotions} annees={annees} user={user} defaultDate={modalDate} onClose={() => setModal(false)} onCreated={(ids) => { load(); inviter(ids); }} />}
+      {invitation && !modal && <InvitationFiche module="evaluations" ids={invitation} onClose={() => { setInvitation(null); load(); }} />}
 
       {/* Marquer terminé : date de fin demandée pour valider l'action */}
       {terminerModal && (
@@ -763,15 +794,15 @@ export default function Evaluations() {
 }
 
 /* ===== Carte d'une évaluation ===== */
-function CarteEvaluation({ s, update, changerDate, annuler, del, demanderSuppression, refuserSuppression, marquerTerminee, canSuivi, canDelib, canDelete, estRF, peutSignaler, userPoleId, userRole, selectable, selected, onToggleSel }) {
+function CarteEvaluation({ s, update, changerDate, annuler, del, demanderSuppression, refuserSuppression, marquerTerminee, canSuivi, canDelib, canDelete, estRF, peutSignaler, monPole, userRole, onValider, selectable, selected, onToggleSel }) {
   // Évaluation délibérée (clôturée) : plus éditable, sauf par le Directeur DFIP
   const verrouDelib = s.delib_etat === 'TERMINEE' && !['DIRECTEUR', 'ADMIN_PORTAIL'].includes(userRole);
-  const editDates = !verrouDelib && (canSuivi || (estRF && s.pole_id === userPoleId)) && s.etat !== 'ANNULE' && !s.activite_id;
+  const editDates = !verrouDelib && (canSuivi || (estRF && monPole(s.pole_id))) && s.etat !== 'ANNULE' && !s.activite_id;
   const editSuivi = !verrouDelib && canSuivi;
   // Délibérations : SEUL le Responsable pédagogique du pôle les modifie
   // (le Directeur DFIP peut seulement corriger une évaluation déjà délibérée)
   const editDelib = s.etat_eval === 'EVAL_TERMINEES' && (
-    (userRole === 'RESPONSABLE_PEDAGOGIQUE' && s.pole_id === userPoleId && !verrouDelib)
+    (canDelib && monPole(s.pole_id) && !verrouDelib)
     || (s.delib_etat === 'TERMINEE' && ['DIRECTEUR', 'ADMIN_PORTAIL'].includes(userRole))
   );
   const pct = progressionEval(s);
@@ -797,6 +828,7 @@ function CarteEvaluation({ s, update, changerDate, annuler, del, demanderSuppres
             {s.groupe && <span className="badge bg-amber-100 text-amber-800" title="Promotion scindée : seule la moitié de l'effectif est comptée dans les ENO">👥 {s.groupe === 'G1' ? 'Groupe 1' : 'Groupe 2'}</span>}
             {s.activite_id && <span className="badge bg-indigo-100 text-indigo-700" title="Issue du planning annuel — dates pilotées par l'activité liée">🔗 Planning annuel</span>}
             {s.etat === 'ANNULE' && <span className="badge bg-red-100 text-red-700">Annulée</span>}
+            {s.statut_fiche === 'SOUMISE' && s.etat !== 'ANNULE' && <span className="badge bg-amber-100 text-amber-800">⏳ À valider</span>}
           </div>
           <p className="text-xs text-slate-500 truncate">
             {s.formation_nom || s.pole_nom}
@@ -808,6 +840,14 @@ function CarteEvaluation({ s, update, changerDate, annuler, del, demanderSuppres
         </div>
         <span className={`badge ${ETAT_EVAL.colors[s.etat_eval]} shrink-0`}>{ETAT_EVAL.options[s.etat_eval]}</span>
       </div>
+
+      {/* Créée par un responsable : validation par le Chef division DFE */}
+      {s.statut_fiche === 'SOUMISE' && s.etat !== 'ANNULE' && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-3 flex items-center gap-3 flex-wrap">
+          <p className="text-xs text-amber-900 flex-1 min-w-40">Créée par {s.created_by_prenom} {s.created_by_nom}, en attente de validation par le Chef division DFE.</p>
+          {canSuivi && <button onClick={() => onValider(s.id)} className="btn-primary !py-1.5 text-xs !bg-green-600 hover:!bg-green-700">✓ Valider</button>}
+        </div>
+      )}
 
       {/* Progression (quota : réception 10 % · date 15 % · implémentation 25 % · terminées 20 % · délibération 30 %) */}
       <div className="mb-3">

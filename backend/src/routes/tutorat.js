@@ -1,6 +1,7 @@
 const express = require('express');
 const { getDb } = require('../db/connection');
-const { auth, requireRole, hasRole } = require('../middleware/auth');
+const { auth, hasRole } = require('../middleware/auth');
+const { peut, requirePerm, poleImpose, horsPerimetre, comptesAvec } = require('../permissions');
 const { notifierConcernes } = require('../services/notify');
 const { sendEmail } = require('../services/email');
 const { ROLES_RESTREINTS } = require('../config');
@@ -10,18 +11,17 @@ const router = express.Router();
 // Création des fiches : RESPONSABLE DE FORMATION (son pôle), validée par le Chef div. Technopédagogie.
 // Le Responsable pédagogique ne crée PAS (il délibère côté évaluations) — contrôle sur le rôle
 // RÉEL (req.user.role), pour ne pas laisser passer l'héritage RP → RF.
-const CREATE_ROLES = ['RESPONSABLE_FORMATION', 'CHEF_DIV_TECHNOPEDAGOGIE', 'DIRECTEUR', 'ADMIN_PORTAIL'];
+// (permissions : voir permissions.js)
 function creationAutorisee(req, res, next) {
-  if (!CREATE_ROLES.includes(req.user.role)) {
+  if (!peut(req.user, 'tutorat.creer')) {
     return res.status(403).json({ error: 'La création des fiches de tutorat est réservée aux Responsables de formation.' });
   }
   next();
 }
 // Section « PLATEFORMES ET TUTORATS » (indicateurs + état) : Chef div. Technopédagogie
-const INDIC_ROLES = ['CHEF_DIV_TECHNOPEDAGOGIE', 'DIRECTEUR', 'ADMIN_PORTAIL'];
-// Modification des fiches : le Chef division DFE (évaluations) a aussi la main
-const EDIT_ROLES = [...INDIC_ROLES, 'CHEF_DIV_EVALUATION'];
-const WRITE_ROLES = EDIT_ROLES; // compat (signaler-retard, etc.)
+// = permission tutorat.valider. Modification des fiches (tutorat.suivre) : le Chef
+// division DFE (évaluations) a aussi la main.
+const HORS_PERIMETRE = 'Cette fiche n\'appartient pas à votre pôle.';
 
 // Tout est OK quand plateforme + cours disponibles et les 3 enrôlements effectifs
 function toutEstOK(t) {
@@ -57,8 +57,7 @@ function controlePlageTutorat(db, { annee_id, pole_id, date_debut, date_fin }) {
   return `Contrainte des plages active : le tutorat doit se tenir dans les plages du Planning annuel (${liste}).`;
 }
 
-function notifierRole(db, role, titre, message) {
-  const users = db.prepare('SELECT * FROM users WHERE role = ? AND actif = 1').all(role);
+function notifierComptes(db, users, titre, message) {
   const ins = db.prepare('INSERT INTO notifications (user_id, titre, message, type, lien) VALUES (?, ?, ?, ?, ?)');
   users.forEach(u => ins.run(u.id, titre, message, 'TUTORAT', '/tutorat'));
   return users;
@@ -92,12 +91,14 @@ router.get('/', auth, (req, res) => {
   if (ROLES_RESTREINTS.includes(req.user.role) && req.user.pole_id) {
     query += ' AND t.pole_id = ?'; params.push(req.user.pole_id);
   }
+  if (poleImpose(req.user) !== null) { query += ' AND t.pole_id = ?'; params.push(poleImpose(req.user)); }
   query += ' ORDER BY t.updated_at DESC';
   res.json(db.prepare(query).all(...params));
 });
 
 // PUT /api/tutorat/demarrage-global — date de démarrage globale du tutorat (par année)
-router.put('/demarrage-global', auth, requireRole('DIRECTEUR', 'CHEF_DIV_TECHNOPEDAGOGIE', 'ADMIN_PORTAIL'), (req, res) => {
+router.put('/demarrage-global', auth, requirePerm('tutorat.valider'), (req, res) => {
+  if (poleImpose(req.user) !== null) return res.status(403).json({ error: 'Date commune à tous les pôles : réservée aux profils sans limite de pôle.' });
   const { annee_id, date } = req.body;
   if (!annee_id) return res.status(400).json({ error: 'annee_id requis' });
   const db = getDb();
@@ -168,7 +169,7 @@ router.post('/', auth, creationAutorisee, (req, res) => {
 
   // Le Responsable de formation ne crée que pour SON pôle
   const estRFCreation = req.user.role === 'RESPONSABLE_FORMATION';
-  if (estRFCreation && req.user.pole_id !== parseInt(b.pole_id)) {
+  if ((estRFCreation && req.user.pole_id !== parseInt(b.pole_id)) || horsPerimetre(req.user, b.pole_id)) {
     return res.status(403).json({ error: 'Vous ne pouvez créer des fiches que pour votre pôle.' });
   }
 
@@ -180,7 +181,7 @@ router.post('/', auth, creationAutorisee, (req, res) => {
   if (errPlage) return res.status(422).json({ error: errPlage, hors_plage: true });
 
   // Soumise si créée par un responsable de formation, validée d'office sinon
-  const soumise = estRFCreation;
+  const soumise = !peut(req.user, 'tutorat.valider');
   const statut_fiche = soumise ? 'SOUMISE' : 'VALIDEE';
 
   const r = db.prepare(`
@@ -194,7 +195,7 @@ router.post('/', auth, creationAutorisee, (req, res) => {
 
   if (soumise) {
     const formation = db.prepare('SELECT nom FROM formations WHERE id = ?').get(b.formation_id);
-    const chefs = notifierRole(db, 'CHEF_DIV_TECHNOPEDAGOGIE', '📥 Fiche tutorat à valider',
+    const chefs = notifierComptes(db, comptesAvec(db, 'CHEF_DIV_TECHNOPEDAGOGIE', 'tutorat.valider', parseInt(b.pole_id)), '📥 Fiche tutorat à valider',
       `${req.user.prenom} ${req.user.nom} a soumis une fiche tutorat : ${formation?.nom || ''} (${b.niveau} ${b.semestre_code}).`);
     chefs.forEach(c => sendEmail({
       to: c.email,
@@ -210,12 +211,13 @@ router.post('/', auth, creationAutorisee, (req, res) => {
 });
 
 // POST /api/tutorat/:id/valider — validation de la fiche par le Chef div. Technopédagogie
-router.post('/:id/valider', auth, requireRole(...INDIC_ROLES), (req, res) => {
+router.post('/:id/valider', auth, requirePerm('tutorat.valider'), (req, res) => {
   const { decision } = req.body; // VALIDEE | REJETEE
   if (!['VALIDEE', 'REJETEE'].includes(decision)) return res.status(400).json({ error: 'Décision invalide' });
   const db = getDb();
   const t = db.prepare('SELECT * FROM tutorat WHERE id = ?').get(req.params.id);
   if (!t) return res.status(404).json({ error: 'Fiche introuvable' });
+  if (horsPerimetre(req.user, t.pole_id)) return res.status(403).json({ error: HORS_PERIMETRE });
   if (t.statut_fiche !== 'SOUMISE') return res.status(409).json({ error: 'Cette fiche a déjà été traitée' });
 
   db.prepare("UPDATE tutorat SET statut_fiche = ?, valide_par = ?, date_validation = datetime('now'), updated_at = datetime('now') WHERE id = ?")
@@ -242,8 +244,9 @@ router.put('/:id', auth, (req, res) => {
   const prev = db.prepare('SELECT * FROM tutorat WHERE id = ?').get(req.params.id);
   if (!prev) return res.status(404).json({ error: 'Fiche introuvable' });
 
-  const estChef = EDIT_ROLES.includes(req.user.role);
-  const estCreateurRF = hasRole(req.user, 'RESPONSABLE_FORMATION') && prev.created_by === req.user.id;
+  if (horsPerimetre(req.user, prev.pole_id)) return res.status(403).json({ error: HORS_PERIMETRE });
+  const estChef = peut(req.user, 'tutorat.suivre');
+  const estCreateurRF = (hasRole(req.user, 'RESPONSABLE_FORMATION') || peut(req.user, 'tutorat.creer')) && prev.created_by === req.user.id;
   if (!estChef && !estCreateurRF) {
     return res.status(403).json({ error: 'Modification réservée aux Chefs de division, à la Direction et au créateur de la fiche.' });
   }
@@ -301,7 +304,7 @@ router.put('/:id', auth, (req, res) => {
   if (!estChef && sets.length > 0 && prev.statut_fiche === 'VALIDEE') {
     db.prepare("UPDATE tutorat SET statut_fiche = 'SOUMISE', updated_at = datetime('now') WHERE id = ?").run(req.params.id);
     const filiere = prev.formation_id ? db.prepare('SELECT nom FROM formations WHERE id = ?').get(prev.formation_id) : null;
-    const chefs = db.prepare("SELECT * FROM users WHERE role = 'CHEF_DIV_TECHNOPEDAGOGIE' AND actif = 1").all();
+    const chefs = comptesAvec(db, 'CHEF_DIV_TECHNOPEDAGOGIE', 'tutorat.valider', prev.pole_id);
     const ins = db.prepare('INSERT INTO notifications (user_id, titre, message, type, lien) VALUES (?, ?, ?, ?, ?)');
     for (const c of chefs) {
       const msg = `${req.user.prenom} ${req.user.nom} a modifié la fiche tutorat ${filiere?.nom || ''} (${prev.niveau || ''} ${prev.semestre_code || ''}) : elle repasse en attente de votre validation.`;
@@ -327,10 +330,11 @@ router.put('/:id', auth, (req, res) => {
 });
 
 // POST /api/tutorat/:id/signaler-retard — créer un incident lié au non-respect des dates
-router.post('/:id/signaler-retard', auth, requireRole(...WRITE_ROLES), (req, res) => {
+router.post('/:id/signaler-retard', auth, requirePerm('tutorat.suivre'), (req, res) => {
   const db = getDb();
   const t = db.prepare('SELECT * FROM tutorat WHERE id = ?').get(req.params.id);
   if (!t) return res.status(404).json({ error: 'Fiche introuvable' });
+  if (horsPerimetre(req.user, t.pole_id)) return res.status(403).json({ error: HORS_PERIMETRE });
 
   const filiere = t.formation_id ? db.prepare('SELECT nom FROM formations WHERE id = ?').get(t.formation_id) : null;
   const { description, consequence_tutorat, consequence_calendrier } = req.body;
@@ -361,10 +365,11 @@ router.post('/:id/signaler-retard', auth, requireRole(...WRITE_ROLES), (req, res
 
 // DELETE /api/tutorat/:id
 // Suppression : Directeur DFIP, Admin, Chef div Technopédagogie, Chef div DFE
-router.delete('/:id', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL', 'CHEF_DIV_TECHNOPEDAGOGIE', 'CHEF_DIV_EVALUATION'), (req, res) => {
+router.delete('/:id', auth, requirePerm('tutorat.supprimer'), (req, res) => {
   const db = getDb();
-  const t = db.prepare('SELECT id, activite_id FROM tutorat WHERE id = ?').get(req.params.id);
+  const t = db.prepare('SELECT id, activite_id, pole_id FROM tutorat WHERE id = ?').get(req.params.id);
   if (!t) return res.status(404).json({ error: 'Fiche introuvable' });
+  if (horsPerimetre(req.user, t.pole_id)) return res.status(403).json({ error: HORS_PERIMETRE });
   if (t.activite_id) {
     return res.status(409).json({ error: 'Fiche liée au Planning annuel : supprimez l\'activité dans le planning.' });
   }

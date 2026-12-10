@@ -3,6 +3,8 @@ import api from '../lib/api';
 import toast from 'react-hot-toast';
 import { BarChart3, Building2, Users, FlaskConical, Plus, Trash2, RefreshCw, LayoutGrid, FileDown } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { peut } from '../lib/permissions';
+import InvitationFiche from '../components/InvitationFiche';
 import PlageDates from '../components/PlageDates';
 
 /* Module STATISTIQUES — base d'aide à la programmation des évaluations :
@@ -93,9 +95,9 @@ function Barres({ titre, data, suffixe = '', action }) {
 export default function Statistiques() {
   const { user } = useAuth();
   // Saisie des effectifs : Directeur DES UNIQUEMENT (rôle réel)
-  const estSaisie = user?.role_reel === 'DIRECTEUR_DES';
+  const estSaisie = peut(user, 'statistiques.effectifs');
   // Gestion des ENO : Direction/Admin + Directeur DEVES (ajout des ENO)
-  const estGestion = ['DIRECTEUR', 'ADMIN_PORTAIL', 'DIRECTEUR_DEVES'].includes(user?.role);
+  const estGestion = peut(user, 'statistiques.gerer_eno');
   const estCharge = user?.role === 'CHARGE_SCOLARITE';
   const estDeves = user?.role === 'DIRECTEUR_DEVES';
 
@@ -754,6 +756,8 @@ function Simulateur({ cursus }) {
 const SEMS_PAR_NIVEAU = { L1: ['S1', 'S2'], M1: ['S1', 'S2'], L2: ['S3', 'S4'], L3: ['S5', 'S6'], M2: ['S3', 'S4'] };
 
 function ConcepteurCalendrier({ cursus, poles }) {
+  const { user } = useAuth();
+  const [invitation, setInvitation] = useState(null);
   const [promos, setPromos] = useState([]);
   const [annee, setAnnee] = useState(null);
   const [sel, setSel] = useState({ promotion_code: '', niveau: '', formation_id: '', semestre_code: '', session_num: 1, groupe: '' });
@@ -835,6 +839,7 @@ function ConcepteurCalendrier({ cursus, poles }) {
         })),
       });
       toast.success('Évaluation créée avec son calendrier d\'épreuves');
+      if (peut(user, 'evaluations.suivre')) setInvitation(cree.data.id);
       if (cree.data?.avertissement) toast(cree.data.avertissement, { icon: '⚠️', duration: 8000 });
       const qs = new URLSearchParams({
         formations: String(sel.formation_id), promotions: sel.promotion_code,
@@ -848,6 +853,7 @@ function ConcepteurCalendrier({ cursus, poles }) {
 
   return (
     <div className="card space-y-4">
+      {invitation && <InvitationFiche key={invitation} module="evaluations" ids={[invitation]} onClose={() => setInvitation(null)} />}
       <div>
         <h2 className="font-semibold text-slate-800 flex items-center gap-2"><FileDown size={16} /> Concepteur de calendrier d'examens</h2>
         <p className="text-xs text-slate-500 mt-0.5">

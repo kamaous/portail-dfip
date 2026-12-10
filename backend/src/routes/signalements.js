@@ -1,6 +1,7 @@
 const express = require('express');
 const { getDb } = require('../db/connection');
-const { auth, requireRole, hasRole } = require('../middleware/auth');
+const { auth, hasRole } = require('../middleware/auth');
+const { peut, requirePerm, poleImpose, horsPerimetre } = require('../permissions');
 const { sendEmail } = require('../services/email');
 const { emailWrapper } = require('../services/notify');
 
@@ -24,7 +25,7 @@ function chargerCible(db, cible_type, cible_id) {
 }
 
 // POST /api/signalements — Responsable de formation (sa formation / son pôle)
-router.post('/', auth, requireRole('RESPONSABLE_FORMATION', 'RESPONSABLE_PEDAGOGIQUE'), (req, res) => {
+router.post('/', auth, requirePerm('signalements.creer'), (req, res) => {
   const { cible_type, cible_id, objet, message } = req.body;
   if (!['TUTORAT', 'EVALUATION'].includes(cible_type)) return res.status(400).json({ error: 'Cible invalide' });
   if (!cible_id || !objet || !message) return res.status(400).json({ error: 'Objet et message détaillé requis' });
@@ -32,7 +33,7 @@ router.post('/', auth, requireRole('RESPONSABLE_FORMATION', 'RESPONSABLE_PEDAGOG
   const db = getDb();
   const cible = chargerCible(db, cible_type, cible_id);
   if (!cible) return res.status(404).json({ error: 'Élément introuvable' });
-  if (req.user.pole_id && cible.pole_id && req.user.pole_id !== cible.pole_id) {
+  if (req.user.perso ? horsPerimetre(req.user, cible.pole_id) : (req.user.pole_id && cible.pole_id && req.user.pole_id !== cible.pole_id)) {
     return res.status(403).json({ error: 'Vous ne pouvez signaler que pour votre pôle.' });
   }
 
@@ -86,7 +87,10 @@ router.get('/', auth, (req, res) => {
   if (cible_type) { sql += ' AND s.cible_type = ?'; params.push(cible_type); }
   if (statut) { sql += ' AND s.statut = ?'; params.push(statut); }
 
-  if (req.user.role === 'RESPONSABLE_FORMATION') {
+  if (req.user.perso) {
+    if (!peut(req.user, 'signalements.traiter')) { sql += ' AND s.signale_par = ?'; params.push(req.user.id); }
+    else if (poleImpose(req.user) !== null) { sql += ' AND s.pole_id = ?'; params.push(poleImpose(req.user)); }
+  } else if (req.user.role === 'RESPONSABLE_FORMATION') {
     sql += ' AND s.signale_par = ?'; params.push(req.user.id);
   } else if (req.user.role === 'RESPONSABLE_PEDAGOGIQUE' && req.user.pole_id) {
     sql += ' AND s.pole_id = ?'; params.push(req.user.pole_id);
@@ -98,7 +102,7 @@ router.get('/', auth, (req, res) => {
 });
 
 // POST /api/signalements/:id/traiter — Responsable pédagogique du pôle (+ Direction)
-router.post('/:id/traiter', auth, requireRole('RESPONSABLE_PEDAGOGIQUE', 'DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.post('/:id/traiter', auth, requirePerm('signalements.traiter'), (req, res) => {
   const { reponse } = req.body;
   if (!reponse?.trim()) return res.status(400).json({ error: 'La réponse de traitement est requise' });
 
@@ -106,7 +110,7 @@ router.post('/:id/traiter', auth, requireRole('RESPONSABLE_PEDAGOGIQUE', 'DIRECT
   const s = db.prepare('SELECT * FROM signalements WHERE id = ?').get(req.params.id);
   if (!s) return res.status(404).json({ error: 'Signalement introuvable' });
   if (s.statut === 'TRAITE') return res.status(409).json({ error: 'Déjà traité' });
-  if (req.user.role === 'RESPONSABLE_PEDAGOGIQUE' && s.pole_id && req.user.pole_id !== s.pole_id) {
+  if ((req.user.role === 'RESPONSABLE_PEDAGOGIQUE' && s.pole_id && req.user.pole_id !== s.pole_id) || horsPerimetre(req.user, s.pole_id)) {
     return res.status(403).json({ error: 'Vous ne traitez que les signalements de votre pôle.' });
   }
 

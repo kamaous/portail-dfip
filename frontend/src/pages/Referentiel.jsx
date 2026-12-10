@@ -3,6 +3,7 @@ import api from '../lib/api';
 import toast from 'react-hot-toast';
 import { ChevronDown, ChevronRight, Plus, Trash2, Eye, GraduationCap } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { peut } from '../lib/permissions';
 
 /* ===== RÉFÉRENTIEL (pôles · formations · promotions) =====
    - AJOUT : Directeur DES uniquement (pôles, formations, promotions)
@@ -19,7 +20,8 @@ const TYPE_LBL = { POLE: 'Pôle', FORMATION: 'Formation', PROMOTION: 'Promotion'
 export default function Referentiel() {
   const { user } = useAuth();
   const estDES = user?.role_reel === 'DIRECTEUR_DES';
-  const peutEditer = ['DIRECTEUR', 'ADMIN_PORTAIL'].includes(user?.role); // DES inclus via alias
+  const peutEditer = peut(user, 'referentiel.modifier');
+  const peutAjouter = peut(user, 'referentiel.creer'); // Directeur DES (+ profils autorisés)
   const estVR = user?.role === 'VICE_RECTEUR';
 
   const [poles, setPoles] = useState([]);
@@ -236,7 +238,7 @@ export default function Referentiel() {
           <GraduationCap size={16} className="text-[#1e3a5f]" />
           <h2 className="font-semibold text-slate-800">Promotions</h2>
           <span className="text-xs text-slate-400">({promotions.length})</span>
-          {estDES && <AjoutPromotion onDone={load} />}
+          {peutAjouter && <AjoutPromotion onDone={load} />}
         </div>
         <div className="flex flex-wrap gap-2">
           {promotions.map(p => (
@@ -255,7 +257,7 @@ export default function Referentiel() {
 
       {/* Pôles + formations */}
       {poles.map(p => (
-        <SectionPole key={p.id} pole={p} estDES={estDES} peutEditer={peutEditer}
+        <SectionPole key={p.id} pole={p} estDES={peutAjouter} peutEditer={peutEditer}
           enAttenteRef={enAttenteRef}
           onAjouterFormation={() => setModalFormation({ pole: p })}
           onEditerFormation={(f) => setModalFormation({ pole: p, formation: f })}

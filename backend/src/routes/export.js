@@ -1,16 +1,14 @@
 const express = require('express');
 const ExcelJS = require('exceljs');
 const { getDb } = require('../db/connection');
-const { auth, requireRole } = require('../middleware/auth');
+const { auth } = require('../middleware/auth');
+const { requirePerm } = require('../permissions');
 
 const router = express.Router();
 
 const NAVY = 'FF1E3A5F';
 const LIGHT = 'FFF0F5FA';
 
-// Rôles direction autorisés à extraire les statistiques globales
-const EXPORT_ROLES = ['RECTEUR', 'VICE_RECTEUR', 'DIRECTEUR', 'CHEF_SERVICE',
-  'CHEF_DIV_TECHNOPEDAGOGIE', 'CHEF_DIV_EVALUATION', 'ADMIN_PORTAIL'];
 
 function styliserEntete(ws, nbCols) {
   const row = ws.getRow(1);
@@ -48,7 +46,7 @@ function feuilleStat(wb, nom, titres, lignes, largeurs) {
 }
 
 // GET /api/export/dashboard — classeur Excel complet des statistiques de la direction
-router.get('/dashboard', auth, requireRole(...EXPORT_ROLES), async (req, res) => {
+router.get('/dashboard', auth, requirePerm('tableau.exporter'), async (req, res) => {
   const db = getDb();
   const anneeActive = db.prepare('SELECT * FROM annees_academiques WHERE active = 1 LIMIT 1').get();
   const annee_id = req.query.annee_id ? parseInt(req.query.annee_id) : anneeActive?.id;

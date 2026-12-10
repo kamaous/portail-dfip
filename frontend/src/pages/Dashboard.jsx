@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { peut } from '../lib/permissions';
 import {
   CheckSquare, AlertTriangle, BookOpen, ClipboardList,
   Calendar, Users, Wifi, TrendingUp, Clock, Activity,
@@ -105,7 +106,7 @@ export default function Dashboard() {
         </div>
         <div className="flex items-center gap-2">
           <BoutonExportPdf />
-          {['RECTEUR', 'VICE_RECTEUR', 'DIRECTEUR', 'CHEF_SERVICE', 'CHEF_DIV_TECHNOPEDAGOGIE', 'CHEF_DIV_EVALUATION', 'ADMIN_PORTAIL'].includes(user?.role) && (
+          {peut(user, 'tableau.exporter') && (
             <button
               onClick={async () => {
                 const r = await api.get(`/export/dashboard${anneeId ? `?annee_id=${anneeId}` : ''}`, { responseType: 'blob' });

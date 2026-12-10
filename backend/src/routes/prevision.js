@@ -3,6 +3,7 @@ const { getDb } = require('../db/connection');
 const { auth, hasRole } = require('../middleware/auth');
 const { checkDateBloquee } = require('../services/notify');
 const { getParam } = require('./parametres');
+const { peut, poleImpose, horsPerimetre } = require('../permissions');
 
 /* ===== Module PRÉVISION =====
    Anticipe, pour chaque cohorte (pôle × promotion × niveau) et chacune de ses
@@ -23,9 +24,6 @@ const POLE_SEGMENT = { SEJA: 'PSEJA', STN: 'PSTN', LSHE: 'PLSHE' };
 const NIVEAU_LIGNE = { L1: 'Licence 1', L2: 'Licence 2', L3: 'Licence 3', M1: 'Master 1', M2: 'Master 2' };
 const SEMESTRES_NIVEAU = { L1: ['S1', 'S2'], L2: ['S3', 'S4'], L3: ['S5', 'S6'], M1: ['S1', 'S2'], M2: ['S3', 'S4'] };
 const NIVEAUX_ORDRE = ['L1', 'L2', 'L3', 'M1', 'M2'];
-// Rôles qui créent (mêmes listes que les routes tutorat / évaluations)
-const CREE_TUTORAT = ['RESPONSABLE_FORMATION', 'CHEF_DIV_TECHNOPEDAGOGIE', 'DIRECTEUR', 'ADMIN_PORTAIL'];
-const CREE_EVAL = ['RESPONSABLE_FORMATION', 'CHEF_DIV_EVALUATION', 'DIRECTEUR', 'ADMIN_PORTAIL'];
 // Rôles limités à leur pôle
 const ROLES_POLE = ['RESPONSABLE_FORMATION', 'RESPONSABLE_PEDAGOGIQUE', 'RESPONSABLE_POLE'];
 
@@ -131,7 +129,7 @@ router.get('/', auth, (req, res) => {
   const P = parametresEstimation(db, plagesParCle, annee.id);
 
   /* -- Périmètre : rôles de pôle → leur pôle seulement -- */
-  const limitePole = ROLES_POLE.some(r => hasRole(req.user, r)) && req.user.role !== 'ADMIN_PORTAIL' ? req.user.pole_id : null;
+  const limitePole = poleImpose(req.user) !== null ? poleImpose(req.user) : ROLES_POLE.some(r => hasRole(req.user, r)) && req.user.role !== 'ADMIN_PORTAIL' ? req.user.pole_id : null;
   const poles = db.prepare('SELECT id, code, nom FROM poles ORDER BY id').all()
     .filter(p => POLE_SEGMENT[p.code] && (!limitePole || p.id === limitePole));
 
@@ -149,8 +147,8 @@ router.get('/', auth, (req, res) => {
   const formations = Object.fromEntries(db.prepare('SELECT id, code, nom FROM formations').all().map(f => [f.id, f]));
   const promotions = Object.fromEntries(db.prepare('SELECT id, code FROM promotions').all().map(p => [p.id, p]));
 
-  const peutTutorat = (pole) => CREE_TUTORAT.includes(req.user.role) && (req.user.role !== 'RESPONSABLE_FORMATION' || req.user.pole_id === pole.id);
-  const peutEval = (pole) => CREE_EVAL.includes(req.user.role) && (req.user.role !== 'RESPONSABLE_FORMATION' || req.user.pole_id === pole.id);
+  const peutTutorat = (pole) => peut(req.user, 'tutorat.creer') && !horsPerimetre(req.user, pole.id) && (req.user.role !== 'RESPONSABLE_FORMATION' || req.user.pole_id === pole.id);
+  const peutEval = (pole) => peut(req.user, 'evaluations.creer') && !horsPerimetre(req.user, pole.id) && (req.user.role !== 'RESPONSABLE_FORMATION' || req.user.pole_id === pole.id);
 
   const resultat = poles.map(pole => {
     const seg = POLE_SEGMENT[pole.code];

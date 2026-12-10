@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
-const { JWT_SECRET, ROLE_HERITAGE, ROLES_VISITEURS, ROLE_ALIAS, ROLES } = require('../config');
+const { JWT_SECRET, ROLE_HERITAGE, ROLES_VISITEURS, ROLE_ALIAS } = require('../config');
 const { getDb } = require('../db/connection');
+const { resoudreDroits, accesProfil } = require('../permissions');
 
 /* Rôles effectifs d'un utilisateur (alias + héritage inclus).
    Ex: RESPONSABLE_PEDAGOGIQUE → [RESPONSABLE_PEDAGOGIQUE, RESPONSABLE_POLE, RESPONSABLE_FORMATION]
@@ -86,31 +87,36 @@ function auth(req, res, next) {
     // PROFILS PERSONNALISÉS : un rôle absent du référentiel est un profil créé
     // par l'administrateur → il hérite des PRIVILÈGES de son rôle de base
     // (le périmètre pôle/ENO reste celui affecté au compte).
-    let roleBase = user.role;
-    let profil = null;
-    if (!ROLES.includes(user.role)) {
-      profil = db.prepare('SELECT * FROM profils WHERE code = ? AND actif = 1').get(user.role);
-      if (!profil) {
-        return res.status(403).json({ error: 'Profil désactivé ou inconnu — contactez l\'administrateur.' });
-      }
-      roleBase = profil.base_role;
+    // S'il porte ses PROPRES PERMISSIONS (RBAC), seules celles-ci comptent.
+    const droits = resoudreDroits(db, user);
+    if (!droits) {
+      return res.status(403).json({ error: 'Profil désactivé ou inconnu — contactez l\'administrateur.' });
     }
+    const { roleBase, profil } = droits;
 
     // Alias de droits : le rôle est traité comme son rôle cible partout dans l'API
     // (COORDONNATEUR → ADMIN_PORTAIL, DIRECTEUR_DES → DIRECTEUR) ; role_reel conserve l'original.
     req.user = {
       ...payload, ...user,
-      role: ROLE_ALIAS[roleBase] || roleBase,
+      role: droits.role,
+      permissions: droits.permissions,
+      perso: droits.perso,
+      perimetre: droits.perimetre,
       role_reel: user.role,
       profil_nom: profil?.nom || null,
       session_id: session.id,
-      roles_effectifs: profil ? [user.role, ...rolesEffectifs(roleBase)] : rolesEffectifs(user.role),
+      roles_effectifs: droits.perso ? [user.role] : profil ? [user.role, ...rolesEffectifs(roleBase)] : rolesEffectifs(user.role),
     };
 
     // Mot de passe à changer OBLIGATOIREMENT (première connexion / mot de passe par
     // défaut) : seul /api/auth/* reste accessible tant que ce n'est pas fait.
     if (user.must_change_password && !req.originalUrl.split('?')[0].startsWith('/api/auth/')) {
       return res.status(403).json({ error: 'Vous devez changer votre mot de passe avant de continuer.', mdp_a_changer: true });
+    }
+
+    // Profil à permissions propres : seuls les modules cochés sont accessibles
+    if (droits.perso && !accesProfil(req.user, req)) {
+      return res.status(403).json({ error: 'Accès refusé — votre profil ne donne pas accès à ce module.' });
     }
 
     // Visiteurs (Recteur, Vice-Recteur, DES, Scolarité, Membres, Enseignants, Étudiants) :

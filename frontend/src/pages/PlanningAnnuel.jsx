@@ -3,6 +3,7 @@ import api from '../lib/api';
 import toast from 'react-hot-toast';
 import { Plus, GanttChartSquare, LayoutGrid } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { peut } from '../lib/permissions';
 import PlageDates from '../components/PlageDates';
 
 /* Les 5 segments institutionnels (couleurs alignées sur le fichier Excel) */
@@ -815,7 +816,7 @@ export default function PlanningAnnuel() {
                       {payload && ` · Nouvelles valeurs : ${[payload.libelle && `libellé "${payload.libelle}"`, payload.ligne && `ligne "${payload.ligne}"`, payload.date_debut && `début ${payload.date_debut}`, payload.date_fin && `fin ${payload.date_fin}`].filter(Boolean).join(', ')}`}
                     </p>
                   </div>
-                  {estDirecteur ? (
+                  {peut(user, 'planning.valider') ? (
                     <div className="flex gap-2 shrink-0">
                       <button onClick={() => traiterDemande(d.id, 'VALIDEE')} className="btn-primary !py-1.5 !px-3 text-xs !bg-green-600 hover:!bg-green-700">✓ Valider</button>
                       <button onClick={() => traiterDemande(d.id, 'REJETEE')} className="btn-secondary !py-1.5 !px-3 text-xs !text-red-600 !border-red-200 hover:!bg-red-50">✕ Rejeter</button>

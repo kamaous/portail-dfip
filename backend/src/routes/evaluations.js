@@ -4,25 +4,25 @@ const { auth, requireRole, hasRole } = require('../middleware/auth');
 const { notifierConcernes, checkDateBloquee, emailWrapper } = require('../services/notify');
 const { sendEmail } = require('../services/email');
 const { ROLES_RESTREINTS } = require('../config');
+const { peut, requirePerm, poleImpose, horsPerimetre, comptesAvec } = require('../permissions');
 
 const router = express.Router();
 
 const SESSION_LABEL = { 1: 'Session Normale', 2: 'Session de Rattrapage', 3: 'Session Spéciale' };
 
 // Suivi (réception, implémentation, état, date prévue) : Chef de division DFE
-const SUIVI_ROLES = ['CHEF_DIV_EVALUATION', 'DIRECTEUR', 'ADMIN_PORTAIL'];
+// = permission evaluations.suivre (voir permissions.js)
 // Création + dates : RESPONSABLE DE FORMATION (son pôle), complétés par le Chef DFE.
 // Le Responsable pédagogique ne crée PAS : son rôle est la DÉLIBÉRATION.
 // Contrôle sur le rôle RÉEL (req.user.role) pour ne pas laisser passer l'héritage RP → RF.
-const CREATE_ROLES = ['RESPONSABLE_FORMATION', ...SUIVI_ROLES];
+const HORS_PERIMETRE = 'Cette évaluation n\'appartient pas à votre pôle.';
 function creationAutorisee(req, res, next) {
-  if (!CREATE_ROLES.includes(req.user.role)) {
+  if (!peut(req.user, 'evaluations.creer')) {
     return res.status(403).json({ error: 'La création des évaluations est réservée aux Responsables de formation.' });
   }
   next();
 }
-// Délibérations : réservées aux Responsables pédagogiques des pôles
-const DELIB_ROLES = ['RESPONSABLE_PEDAGOGIQUE'];
+// Délibérations (evaluations.deliberer) : réservées aux Responsables pédagogiques des pôles
 
 /* ===== Plages d'évaluations définies dans le Planning annuel =====
    Sources (union) : activités TYPÉES « EVALUATIONS » du segment du pôle
@@ -154,6 +154,7 @@ router.get('/', auth, (req, res) => {
   if (ROLES_RESTREINTS.includes(req.user.role) && req.user.pole_id) {
     sql += ' AND se.pole_id = ?'; params.push(req.user.pole_id);
   }
+  if (poleImpose(req.user) !== null) { sql += ' AND se.pole_id = ?'; params.push(poleImpose(req.user)); }
   sql += ' ORDER BY se.session_num, se.date_demarrage';
   res.json(db.prepare(sql).all(...params));
 });
@@ -204,7 +205,7 @@ router.post('/', auth, creationAutorisee, (req, res) => {
   const db = getDb();
 
   // Le Responsable de formation ne crée que pour SON pôle
-  if (req.user.role === 'RESPONSABLE_FORMATION' && req.user.pole_id !== parseInt(pole_id)) {
+  if ((req.user.role === 'RESPONSABLE_FORMATION' && req.user.pole_id !== parseInt(pole_id)) || horsPerimetre(req.user, pole_id)) {
     return res.status(403).json({ error: 'Vous ne pouvez renseigner que les évaluations de votre pôle.' });
   }
 
@@ -231,13 +232,15 @@ router.post('/', auth, creationAutorisee, (req, res) => {
     return res.status(409).json({ error: `Date de démarrage pendant les vacances (${blk.vacances.libelle}) — option désactivable par le Directeur DES.` });
   }
 
+  // Créée par un responsable : le Chef division DFE la valide et renseigne le suivi
+  const soumise = !peut(req.user, 'evaluations.suivre');
   const r = db.prepare(`
     INSERT INTO sessions_examen (annee_id, pole_id, promotion_id, formation_id, niveau, semestre_code,
-      session_num, type_evaluation, date_demarrage, date_fin_prevue, heure_debut, heure_fin, groupe, epreuves, created_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      session_num, type_evaluation, date_demarrage, date_fin_prevue, heure_debut, heure_fin, groupe, epreuves, created_by, statut_fiche)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(annee_id, pole_id, promotion_id || null, formation_id || null, niveau || null, semestre_code || null,
     session_num || 1, type_evaluation === 'DEVOIR' ? 'DEVOIR' : 'EVALUATION',
-    date_demarrage, date_fin_prevue, heure_debut || null, heure_fin || null, groupe || null, epreuvesJson, req.user.id);
+    date_demarrage, date_fin_prevue, heure_debut || null, heure_fin || null, groupe || null, epreuvesJson, req.user.id, soumise ? 'SOUMISE' : 'VALIDEE');
 
   const filiere = db.prepare('SELECT nom FROM formations WHERE id = ?').get(formation_id);
   notifierConcernes({
@@ -247,6 +250,14 @@ router.post('/', auth, creationAutorisee, (req, res) => {
     type: 'EXAMEN',
     lien: '/evaluations',
   });
+  if (soumise) {
+    const ins = db.prepare('INSERT INTO notifications (user_id, titre, message, type, lien) VALUES (?, ?, ?, ?, ?)');
+    const msg = `${req.user.prenom} ${req.user.nom} a créé l'évaluation « ${filiere?.nom || ''} — ${SESSION_LABEL[session_num || 1]} » (${date_demarrage} → ${date_fin_prevue}). Merci de la valider et de renseigner le suivi.`;
+    for (const c of comptesAvec(db, 'CHEF_DIV_EVALUATION', 'evaluations.suivre', parseInt(pole_id))) {
+      ins.run(c.id, '📥 Évaluation à valider', msg, 'EVALUATION', '/evaluations');
+      sendEmail({ to: c.email, subject: '[SUIVI PÉDAGOGIQUE] Évaluation à valider', html: emailWrapper(c, 'Évaluation à valider', `<p>${msg}</p>`) });
+    }
+  }
   db.prepare('INSERT INTO audit_logs (user_id, action, module, detail) VALUES (?, ?, ?, ?)')
     .run(req.user.id, 'CREATE_EVALUATION', 'EVALUATIONS', `${filiere?.nom || ''} ${SESSION_LABEL[session_num || 1]}`);
 
@@ -254,6 +265,23 @@ router.post('/', auth, creationAutorisee, (req, res) => {
     ...db.prepare('SELECT * FROM sessions_examen WHERE id = ?').get(r.lastInsertRowid),
     avertissement: capa ? avertissementCapacite(capa) : null, // contrôle de capacité désactivé par le DES
   });
+});
+
+/* ===== Validation (Chef division DFE) d'une évaluation créée par un responsable ===== */
+router.post('/:id/valider', auth, requirePerm('evaluations.suivre'), (req, res) => {
+  const db = getDb();
+  const s = db.prepare('SELECT * FROM sessions_examen WHERE id = ?').get(req.params.id);
+  if (!s) return res.status(404).json({ error: 'Évaluation introuvable' });
+  if (horsPerimetre(req.user, s.pole_id)) return res.status(403).json({ error: HORS_PERIMETRE });
+  if (s.statut_fiche !== 'SOUMISE') return res.status(409).json({ error: 'Cette évaluation est déjà validée.' });
+  db.prepare("UPDATE sessions_examen SET statut_fiche = 'VALIDEE', valide_par = ?, date_validation = datetime('now'), updated_at = datetime('now') WHERE id = ?")
+    .run(req.user.id, s.id);
+  const f = s.formation_id ? db.prepare('SELECT nom FROM formations WHERE id = ?').get(s.formation_id)?.nom : '';
+  db.prepare('INSERT INTO notifications (user_id, titre, message, type, lien) VALUES (?, ?, ?, ?, ?)')
+    .run(s.created_by, '✅ Évaluation validée', `« ${f || ''} — ${SESSION_LABEL[s.session_num]} » a été validée par ${req.user.prenom} ${req.user.nom}.`, 'EVALUATION', '/evaluations');
+  db.prepare('INSERT INTO audit_logs (user_id, action, module, detail) VALUES (?, ?, ?, ?)')
+    .run(req.user.id, 'VALIDE_EVALUATION', 'EVALUATIONS', `id=${s.id}`);
+  res.json(db.prepare('SELECT * FROM sessions_examen WHERE id = ?').get(s.id));
 });
 
 /* ===== Mise à jour ===== */
@@ -272,9 +300,11 @@ router.put('/:id', auth, (req, res) => {
   try { epreuvesJson = normaliseEpreuves(epreuves); } // undefined = inchangé
   catch { return res.status(400).json({ error: 'Format des épreuves invalide' }); }
 
-  const estSuivi = SUIVI_ROLES.includes(req.user.role);
+  if (horsPerimetre(req.user, prev.pole_id)) return res.status(403).json({ error: HORS_PERIMETRE });
+  const estSuivi = peut(req.user, 'evaluations.suivre');
   // Dates : Responsable de formation du pôle (le Responsable pédagogique délibère, il ne crée pas)
-  const estRF = req.user.role === 'RESPONSABLE_FORMATION' && req.user.pole_id === prev.pole_id;
+  const estRF = (req.user.role === 'RESPONSABLE_FORMATION' && req.user.pole_id === prev.pole_id)
+    || (req.user.perso && peut(req.user, 'evaluations.creer'));
   const estDP = hasRole(req.user, 'RESPONSABLE_POLE') && req.user.pole_id === prev.pole_id;
   const estDirection = ['DIRECTEUR', 'ADMIN_PORTAIL'].includes(req.user.role);
 
@@ -339,7 +369,7 @@ router.put('/:id', auth, (req, res) => {
 
   // --- Délibérations : SEULS les Responsables pédagogiques des pôles les modifient
   //     (le Directeur DFIP ne peut intervenir que pour corriger une évaluation déjà délibérée) ---
-  const estRPPole = req.user.role === 'RESPONSABLE_PEDAGOGIQUE' && req.user.pole_id === prev.pole_id;
+  const estRPPole = peut(req.user, 'evaluations.deliberer') && (req.user.perso || req.user.pole_id === prev.pole_id);
   const changeDelib = delib_etat !== undefined || date_deliberation !== undefined;
   if (changeDelib) {
     if (!estRPPole && !(estDirection && prev.delib_etat === 'TERMINEE')) {
@@ -443,7 +473,7 @@ router.put('/:id', auth, (req, res) => {
 });
 
 /* ===== Délibérations groupées (Directeur de pôle : plusieurs formations à la fois) ===== */
-router.post('/deliberations', auth, requireRole(...DELIB_ROLES), (req, res) => {
+router.post('/deliberations', auth, requirePerm('evaluations.deliberer'), (req, res) => {
   const { ids, delib_etat, date_deliberation } = req.body;
   if (!Array.isArray(ids) || ids.length === 0) return res.status(400).json({ error: 'Sélectionnez au moins une évaluation' });
   if (!['PAS_ENCORE', 'PREVUE', 'TERMINEE'].includes(delib_etat)) return res.status(400).json({ error: 'État de délibération invalide' });
@@ -461,7 +491,7 @@ router.post('/deliberations', auth, requireRole(...DELIB_ROLES), (req, res) => {
   for (const id of ids) {
     const s = db.prepare('SELECT * FROM sessions_examen WHERE id = ?').get(id);
     if (!s) { resultats.refusees.push({ id, raison: 'introuvable' }); continue; }
-    if (!estDirection && req.user.pole_id !== s.pole_id) {
+    if (req.user.perso ? horsPerimetre(req.user, s.pole_id) : (!estDirection && req.user.pole_id !== s.pole_id)) {
       resultats.refusees.push({ id, raison: 'hors de votre pôle' }); continue;
     }
     if (s.etat_eval !== 'EVAL_TERMINEES') {
@@ -482,10 +512,11 @@ router.post('/deliberations', auth, requireRole(...DELIB_ROLES), (req, res) => {
    Une évaluation DÉLIBÉRÉE reste supprimable uniquement par la Direction.
    Une évaluation ANNULÉE liée au Planning annuel est supprimable : son activité
    de planning est détachée (type neutralisé) pour éviter toute re-création. */
-router.delete('/:id', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL', 'CHEF_DIV_EVALUATION'), (req, res) => {
+router.delete('/:id', auth, requirePerm('evaluations.supprimer'), (req, res) => {
   const db = getDb();
   const s = db.prepare('SELECT * FROM sessions_examen WHERE id = ?').get(req.params.id);
   if (!s) return res.status(404).json({ error: 'Évaluation introuvable' });
+  if (horsPerimetre(req.user, s.pole_id)) return res.status(403).json({ error: HORS_PERIMETRE });
   if (s.activite_id && s.etat !== 'ANNULE') {
     return res.status(409).json({ error: 'Évaluation liée au Planning annuel : supprimez l\'activité dans le planning.' });
   }

@@ -3,6 +3,8 @@ import api from '../lib/api';
 import toast from 'react-hot-toast';
 import { Plus, RefreshCw, UserX, UserCheck, Edit, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { peut } from '../lib/permissions';
+import ModalProfil from '../components/ModalProfil';
 
 const ROLES = ['RECTEUR', 'VICE_RECTEUR', 'DIRECTEUR', 'DIRECTEUR_DES', 'DIRECTEUR_DEVES', 'COORDONNATEUR', 'CHEF_SERVICE', 'CHEF_DIV_TECHNOPEDAGOGIE', 'CHEF_DIV_EVALUATION', 'RESPONSABLE_POLE', 'RESPONSABLE_PEDAGOGIQUE', 'RESPONSABLE_FORMATION', 'CHARGE_SCOLARITE', 'MEMBRE_POLE', 'SCOLARITE', 'ENSEIGNANT', 'ETUDIANT', 'ADMIN_PORTAIL'];
 const ROLE_LABELS = {
@@ -120,75 +122,13 @@ function ModalResetPassword({ user, onClose, onDone }) {
   );
 }
 
-/* ===== Gestion des PROFILS PERSONNALISÉS (Administrateur) =====
-   Un profil = nom + description + PRIVILÈGES hérités d'un rôle de base ;
-   le périmètre est celui du rôle de base + le pôle/ENO affecté au compte. */
-function ModalProfil({ profil, onClose, onDone }) {
-  const edition = !!profil;
-  const [f, setF] = useState({
-    nom: profil?.nom || '', description: profil?.description || '',
-    base_role: profil?.base_role || 'MEMBRE_POLE', actif: profil ? profil.actif : 1,
-  });
-  const [loading, setLoading] = useState(false);
+// Réservés à la direction : jamais proposés à un profil délégué (le serveur refuse aussi)
+const ROLES_SENSIBLES = ['ADMIN_PORTAIL', 'COORDONNATEUR', 'DIRECTEUR', 'DIRECTEUR_DES', 'DIRECTEUR_DEVES', 'RECTEUR', 'VICE_RECTEUR'];
+const compteReserve = (me, role) => !!me?.perso && (!ROLES.includes(role) || ROLES_SENSIBLES.includes(role));
 
-  async function submit(e) {
-    e.preventDefault();
-    if (!f.nom.trim()) return toast.error('Le nom du profil est requis');
-    setLoading(true);
-    try {
-      if (edition) await api.put(`/profils/${profil.id}`, f);
-      else await api.post('/profils', f);
-      toast.success(edition ? 'Profil modifié' : 'Profil créé — il apparaît maintenant dans la liste des rôles');
-      onDone();
-    } catch (err) { toast.error(err.response?.data?.error || 'Erreur'); }
-    finally { setLoading(false); }
-  }
-
-  return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl max-h-[90vh] overflow-y-auto nav-scroll">
-        <div className="flex items-center justify-between p-5 border-b sticky top-0 bg-white">
-          <h2 className="font-semibold text-slate-800">{edition ? 'Modifier le profil' : 'Nouveau profil personnalisé'}</h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600">✕</button>
-        </div>
-        <form onSubmit={submit} className="p-5 space-y-4">
-          <div>
-            <label className="text-sm font-medium text-slate-700 block mb-1">Nom du profil *</label>
-            <input value={f.nom} onChange={e => setF(x => ({ ...x, nom: e.target.value }))}
-              placeholder="Ex : Assistant DFE, Superviseur ENO Nord…" autoFocus />
-          </div>
-          <div>
-            <label className="text-sm font-medium text-slate-700 block mb-1">Description</label>
-            <textarea value={f.description} onChange={e => setF(x => ({ ...x, description: e.target.value }))}
-              rows={2} placeholder="À quoi sert ce profil, qui le porte…" className="resize-y" />
-          </div>
-          <div>
-            <label className="text-sm font-medium text-slate-700 block mb-1">Privilèges — hérités du rôle *</label>
-            <select value={f.base_role} onChange={e => setF(x => ({ ...x, base_role: e.target.value }))}>
-              {ROLES.map(r => <option key={r} value={r}>{ROLE_LABELS[r] || r}</option>)}
-            </select>
-            <p className="text-xs text-slate-500 mt-1.5 bg-slate-50 border border-slate-100 rounded-xl p-2.5">
-              🔐 Le profil dispose <strong>exactement des privilèges</strong> du rôle choisi (créations, validations, restrictions).
-              Son <strong>périmètre</strong> (pôle, ENO) se définit sur chaque compte utilisateur lors de son affectation.
-            </p>
-          </div>
-          {edition && (
-            <label className="flex items-center gap-2 text-sm text-slate-700">
-              <input type="checkbox" checked={!!f.actif} onChange={e => setF(x => ({ ...x, actif: e.target.checked ? 1 : 0 }))} className="accent-[#1e3a5f]" />
-              Profil actif <span className="text-xs text-slate-400">(désactivé : les comptes rattachés ne peuvent plus se connecter)</span>
-            </label>
-          )}
-          <div className="flex gap-2 pt-1">
-            <button type="button" onClick={onClose} className="btn-secondary flex-1">Annuler</button>
-            <button type="submit" disabled={loading} className="btn-primary flex-1">{loading ? '...' : edition ? 'Enregistrer' : 'Créer le profil'}</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-function ModalUser({ poles, enos = [], profils = [], user: editUser, onClose, onSaved }) {
+function ModalUser({ me, poles, enos = [], profils: tousProfils = [], user: editUser, onClose, onSaved }) {
+  const rolesPermis = ROLES.filter(r => !compteReserve(me, r));
+  const profils = me?.perso ? [] : tousProfils;
   const [form, setForm] = useState(editUser ? {
     nom: editUser.nom, prenom: editUser.prenom || '', email: editUser.email,
     role: editUser.role, pole_id: editUser.pole_id || '', eno_id: editUser.eno_id || '', service: editUser.service || '',
@@ -253,12 +193,12 @@ function ModalUser({ poles, enos = [], profils = [], user: editUser, onClose, on
               <label className="text-sm font-medium text-slate-700 block mb-1">Rôle / Profil *</label>
               <select value={form.role} onChange={e => setForm(f => ({ ...f, role: e.target.value }))} required>
                 <optgroup label="Rôles standards">
-                  {ROLES.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+                  {rolesPermis.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
                 </optgroup>
                 {profils.filter(p => p.actif).length > 0 && (
                   <optgroup label="Profils personnalisés">
                     {profils.filter(p => p.actif).map(p => (
-                      <option key={p.code} value={p.code}>{p.nom} (privilèges : {p.base_role_label || p.base_role})</option>
+                      <option key={p.code} value={p.code}>{p.nom} ({p.perso ? `${p.permissions.length} permissions` : `droits : ${p.base_role_label || p.base_role}`})</option>
                     ))}
                   </optgroup>
                 )}
@@ -272,6 +212,9 @@ function ModalUser({ poles, enos = [], profils = [], user: editUser, onClose, on
               </select>
             </div>
           </div>
+          {profils.find(p => p.code === form.role)?.perimetre === 'POLE' && !form.pole_id && (
+            <p className="text-xs text-amber-700 bg-amber-50 rounded-xl p-2.5">Ce profil est limité à un pôle : choisissez le pôle du compte, sinon il ne verra aucune fiche.</p>
+          )}
           {/* Périmètre ENO : requis quand le rôle (ou le rôle de base du profil) est Chargé de scolarité */}
           {(form.role === 'CHARGE_SCOLARITE' || profils.find(p => p.code === form.role)?.base_role === 'CHARGE_SCOLARITE') && (
             <div>
@@ -309,6 +252,7 @@ export default function Utilisateurs() {
   const [profils, setProfils] = useState([]);
   const [profilModal, setProfilModal] = useState(null); // null | 'new' | profil
   const estAdmin = me?.role === 'ADMIN_PORTAIL';
+  const peutGerer = peut(me, 'utilisateurs.gerer');
   function load() {
     setLoading(true);
     Promise.all([
@@ -379,16 +323,18 @@ export default function Utilisateurs() {
           <h1 className="text-2xl font-bold text-slate-800">Utilisateurs</h1>
           <p className="text-slate-500 text-sm">{users.length} compte(s)</p>
         </div>
-        <button onClick={() => setModal('new')} className="btn-primary flex items-center gap-2">
-          <Plus size={16} /> Créer un compte
-        </button>
+        {peutGerer && (
+          <button onClick={() => setModal('new')} className="btn-primary flex items-center gap-2">
+            <Plus size={16} /> Créer un compte
+          </button>
+        )}
       </div>
 
-      {/* PROFILS PERSONNALISÉS : créés par l'administrateur, privilèges hérités d'un rôle de base */}
+      {/* PROFILS : créés par l'administrateur, avec leurs permissions (RBAC) ou les droits d'un rôle */}
       {estAdmin && (
         <div className="card">
           <div className="flex items-center gap-2 mb-3 flex-wrap">
-            <h2 className="font-semibold text-slate-800">🎭 Profils personnalisés</h2>
+            <h2 className="font-semibold text-slate-800">🎭 Profils et permissions</h2>
             <span className="text-xs text-slate-400">({profils.length})</span>
             <button onClick={() => setProfilModal('new')} className="ml-auto text-sm font-semibold text-blue-700 border border-blue-200 bg-white rounded-lg px-2.5 py-1 hover:bg-blue-50 flex items-center gap-1">
               <Plus size={13} /> Nouveau profil
@@ -396,15 +342,16 @@ export default function Utilisateurs() {
           </div>
           {profils.length === 0 ? (
             <p className="text-xs text-slate-400 italic">
-              Aucun profil personnalisé. Créez-en un pour définir un intitulé propre (ex : « Assistant DFE ») avec les privilèges d'un rôle existant —
-              le périmètre (pôle / ENO) se définit ensuite sur chaque compte.
+              Aucun profil personnalisé. Créez-en un (ex : « Assistant DFE ») en cochant ce qu'il peut voir et faire, puis attribuez-le aux comptes.
             </p>
           ) : (
             <div className="space-y-1.5">
               {profils.map(p => (
                 <div key={p.id} className={`flex items-center gap-3 flex-wrap bg-slate-50 rounded-xl px-3 py-2 text-sm ${!p.actif ? 'opacity-50' : ''}`}>
                   <span className="badge bg-cyan-100 text-cyan-800 font-bold">{p.nom}</span>
-                  <span className="text-xs text-slate-500">privilèges : <strong>{p.base_role_label || p.base_role}</strong></span>
+                  <span className="text-xs text-slate-500">{p.perso
+                    ? <><strong>{p.permissions.length} permissions</strong> · {p.perimetre === 'TOUS' ? 'tous les pôles' : 'son pôle'}</>
+                    : <>droits : <strong>{p.base_role_label || p.base_role}</strong></>}</span>
                   {p.description && <span className="text-xs text-slate-400 truncate max-w-72" title={p.description}>· {p.description}</span>}
                   <span className="text-xs text-slate-400">· {p.nb_utilisateurs} compte(s)</span>
                   {!p.actif && <span className="badge bg-slate-200 text-slate-500 text-[10px]">Inactif</span>}
@@ -459,7 +406,7 @@ export default function Utilisateurs() {
                   )}
                 </td>
                 <td className="px-4 py-3">
-                  <div className="flex items-center gap-1 justify-end">
+                  {peutGerer && !compteReserve(me, u.role) && <div className="flex items-center gap-1 justify-end">
                     <button onClick={() => setModal(u)} className="p-1.5 text-blue-600 hover:bg-blue-50 rounded" title="Modifier">
                       <Edit size={15} />
                     </button>
@@ -471,7 +418,7 @@ export default function Utilisateurs() {
                         🔓
                       </button>
                     )}
-                    {u.id !== me?.id && (
+                    {u.id !== me?.id && !me?.perso && (
                       <button onClick={() => toggleActif(u)} className={`p-1.5 rounded ${u.actif ? 'text-red-500 hover:bg-red-50' : 'text-green-600 hover:bg-green-50'}`} title={u.actif ? 'Désactiver' : 'Réactiver'}>
                         {u.actif ? <UserX size={15} /> : <UserCheck size={15} />}
                       </button>
@@ -481,7 +428,7 @@ export default function Utilisateurs() {
                         <Trash2 size={15} />
                       </button>
                     )}
-                  </div>
+                  </div>}
                 </td>
               </tr>
             ))}
@@ -500,6 +447,7 @@ export default function Utilisateurs() {
 
       {modal && (
         <ModalUser
+          me={me}
           poles={poles}
           enos={enos}
           profils={profils}

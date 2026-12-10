@@ -3,6 +3,7 @@ import api from '../lib/api';
 import toast from 'react-hot-toast';
 import { Plus, Trash2, CalendarOff, Palmtree, Lock } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { peut } from '../lib/permissions';
 import PlageDates from '../components/PlageDates';
 
 export default function CalendrierAcademique() {
@@ -13,7 +14,7 @@ export default function CalendrierAcademique() {
   const [loading, setLoading] = useState(true);
 
   const isDirecteur = user?.role === 'DIRECTEUR';
-  const canFerie = ['DIRECTEUR', 'ADMIN_PORTAIL'].includes(user?.role);
+  const canFerie = peut(user, 'calendrier.gerer');
 
   function load() {
     setLoading(true);

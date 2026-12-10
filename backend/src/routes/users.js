@@ -3,15 +3,24 @@ const bcrypt = require('bcryptjs');
 const { getDb } = require('../db/connection');
 const { auth, requireRole } = require('../middleware/auth');
 const { sendEmail, templates } = require('../services/email');
-const { ROLE_LABELS } = require('../config');
+const { ROLE_LABELS, ROLES } = require('../config');
+const { requirePerm } = require('../permissions');
 
 const router = express.Router();
 
+/* Anti-escalade : un profil délégué (RBAC) gère les comptes ordinaires seulement — jamais la
+   direction, les administrateurs, ni un compte portant un profil personnalisé. */
+const ROLES_SENSIBLES = ['ADMIN_PORTAIL', 'COORDONNATEUR', 'DIRECTEUR', 'DIRECTEUR_DES', 'DIRECTEUR_DEVES', 'RECTEUR', 'VICE_RECTEUR'];
+function compteReserve(req, ...roles) {
+  return !!req.user.perso && roles.filter(Boolean).some(r => !ROLES.includes(r) || ROLES_SENSIBLES.includes(r));
+}
+const refusReserve = (res) => res.status(403).json({ error: 'Compte ou rôle réservé à la direction : contactez l\'administrateur.' });
+
 // GET /api/users — liste tous les utilisateurs (DIRECTEUR + ADMIN)
-router.get('/', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL', 'CHEF_SERVICE'), (req, res) => {
+router.get('/', auth, requirePerm('utilisateurs.voir'), (req, res) => {
   const db = getDb();
   const users = db.prepare(`
-    SELECT u.id, u.nom, u.prenom, u.email, u.role, u.service, u.actif,
+    SELECT u.id, u.nom, u.prenom, u.email, u.role, u.service, u.actif, u.pole_id, u.eno_id,
            u.must_change_password, u.bloque, u.created_at, p.nom as pole_nom
     FROM users u
     LEFT JOIN poles p ON p.id = u.pole_id
@@ -40,7 +49,7 @@ router.get('/online', auth, (req, res) => {
 });
 
 // GET /api/users/sessions — historique des sessions (ADMIN + DIRECTEUR)
-router.get('/sessions', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.get('/sessions', auth, requirePerm('connexions.voir'), (req, res) => {
   const db = getDb();
   const limit = parseInt(req.query.limit) || 50;
   const sessions = db.prepare(`
@@ -55,7 +64,7 @@ router.get('/sessions', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, r
 });
 
 // GET /api/users/visites — nombre total de visites (connexions) du portail
-router.get('/visites', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.get('/visites', auth, requirePerm('connexions.voir'), (req, res) => {
   const db = getDb();
   res.json({
     total: db.prepare('SELECT COUNT(*) as c FROM user_sessions').get().c,
@@ -65,9 +74,10 @@ router.get('/visites', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, re
 });
 
 // POST /api/users — créer un utilisateur (ADMIN + DIRECTEUR)
-router.post('/', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.post('/', auth, requirePerm('utilisateurs.gerer'), (req, res) => {
   const { nom, prenom, email, role, pole_id, eno_id, service, password } = req.body;
   if (!nom || !email || !role) return res.status(400).json({ error: 'Champs requis manquants' });
+  if (compteReserve(req, role)) return refusReserve(res);
 
   const tmpPassword = password || `UnCHK@${Math.floor(1000 + Math.random() * 9000)}`;
   const hash = bcrypt.hashSync(tmpPassword, 10);
@@ -101,12 +111,13 @@ router.post('/', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => 
 });
 
 // PUT /api/users/:id — modifier un utilisateur (TOUS les champs, email et mot de passe inclus)
-router.put('/:id', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.put('/:id', auth, requirePerm('utilisateurs.gerer'), (req, res) => {
   const { nom, prenom, email, role, pole_id, eno_id, service, actif, password } = req.body;
   const db = getDb();
 
   const prev = db.prepare('SELECT * FROM users WHERE id = ? AND supprime_le IS NULL').get(req.params.id);
   if (!prev) return res.status(404).json({ error: 'Utilisateur introuvable' });
+  if (compteReserve(req, prev.role, role)) return refusReserve(res);
 
   // Email modifiable : normalisé + unicité contrôlée
   const nouvelEmail = (email || prev.email).toLowerCase().trim();
@@ -163,7 +174,7 @@ router.delete('/:id', auth, requireRole('ADMIN_PORTAIL'), (req, res) => {
      email libéré (l'original est conservé dans email_origine), sessions fermées.
      La ligne reste pour que les fiches, incidents, journaux… gardent leur auteur :
      aucune donnée métier n'est perdue. */
-const TABLES_PERSONNELLES = ['user_sessions', 'notifications', 'password_resets'];
+const TABLES_PERSONNELLES = ['user_sessions', 'notifications', 'password_resets', 'moodle_liaisons'];
 function referencesMetier(db, userId) {
   const refs = [];
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all();
@@ -197,6 +208,7 @@ router.post('/:id/supprimer', auth, requireRole('ADMIN_PORTAIL'), (req, res) => 
       for (const t of TABLES_PERSONNELLES) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(u.id);
       db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
     } else {
+      db.prepare('DELETE FROM moodle_liaisons WHERE user_id = ?').run(u.id); // codes d'accès du compte retiré
       db.prepare("UPDATE password_resets SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL").run(u.id);
       db.prepare(`
         UPDATE users SET actif = 0, bloque = 0, tentatives_echouees = 0,
@@ -220,10 +232,11 @@ router.post('/:id/supprimer', auth, requireRole('ADMIN_PORTAIL'), (req, res) => 
 });
 
 // POST /api/users/:id/debloquer — lève le blocage après 3 tentatives échouées (ADMIN + DIRECTEUR)
-router.post('/:id/debloquer', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.post('/:id/debloquer', auth, requirePerm('utilisateurs.gerer'), (req, res) => {
   const db = getDb();
   const u = db.prepare('SELECT * FROM users WHERE id = ? AND supprime_le IS NULL').get(req.params.id);
   if (!u) return res.status(404).json({ error: 'Utilisateur introuvable' });
+  if (compteReserve(req, u.role)) return refusReserve(res);
   db.prepare("UPDATE users SET bloque = 0, tentatives_echouees = 0, updated_at = datetime('now') WHERE id = ?").run(u.id);
   db.prepare('INSERT INTO audit_logs (user_id, action, module, detail) VALUES (?, ?, ?, ?)')
     .run(req.user.id, 'COMPTE_DEBLOQUE', 'USERS', u.email);
@@ -234,15 +247,15 @@ router.post('/:id/debloquer', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (
 
 // POST /api/users/:id/reset-password (ADMIN + DIRECTEUR)
 // L'admin peut fournir son propre mot de passe ({ password }) — sinon un temporaire est généré.
-router.post('/:id/reset-password', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.post('/:id/reset-password', auth, requirePerm('utilisateurs.gerer'), (req, res) => {
   const choisi = (req.body?.password || '').trim();
   if (choisi && choisi.length < 6) return res.status(400).json({ error: 'Mot de passe trop court (6 caractères minimum)' });
   const tmpPassword = choisi || `UnCHK@${Math.floor(1000 + Math.random() * 9000)}`;
   const hash = bcrypt.hashSync(tmpPassword, 10);
   const db = getDb();
-  if (!db.prepare('SELECT id FROM users WHERE id = ?').get(req.params.id)) {
-    return res.status(404).json({ error: 'Utilisateur introuvable' });
-  }
+  const cible = db.prepare('SELECT id, role FROM users WHERE id = ?').get(req.params.id);
+  if (!cible) return res.status(404).json({ error: 'Utilisateur introuvable' });
+  if (compteReserve(req, cible.role)) return refusReserve(res);
 
   db.prepare(`
     UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = datetime('now')

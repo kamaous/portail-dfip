@@ -2,6 +2,7 @@ const express = require('express');
 const { getDb } = require('../db/connection');
 const { auth, requireRole } = require('../middleware/auth');
 const { demanderSuppression } = require('./referentiel');
+const { requirePerm } = require('../permissions');
 
 const router = express.Router();
 
@@ -34,7 +35,7 @@ router.get('/promotions', auth, (req, res) => {
 });
 
 // POST /api/poles/promotions — AJOUT : Directeur DES uniquement
-router.post('/promotions', auth, requireRole('DIRECTEUR_DES'), (req, res) => {
+router.post('/promotions', auth, requirePerm('referentiel.creer'), (req, res) => {
   const { code, annee_entree } = req.body;
   if (!code) return res.status(400).json({ error: 'Code requis (ex: P14)' });
   const db = getDb();
@@ -47,7 +48,7 @@ router.post('/promotions', auth, requireRole('DIRECTEUR_DES'), (req, res) => {
 });
 
 // PUT /api/poles/promotions/:id — édition (DES via alias, Direction, Admin)
-router.put('/promotions/:id', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.put('/promotions/:id', auth, requirePerm('referentiel.modifier'), (req, res) => {
   const db = getDb();
   const p = db.prepare('SELECT * FROM promotions WHERE id = ?').get(req.params.id);
   if (!p) return res.status(404).json({ error: 'Promotion introuvable' });
@@ -58,7 +59,7 @@ router.put('/promotions/:id', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (
 });
 
 // DELETE /api/poles/promotions/:id — demande à valider par le Vice-Recteur
-router.delete('/promotions/:id', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.delete('/promotions/:id', auth, requirePerm('referentiel.modifier'), (req, res) => {
   const db = getDb();
   const p = db.prepare('SELECT * FROM promotions WHERE id = ?').get(req.params.id);
   if (!p) return res.status(404).json({ error: 'Promotion introuvable' });
@@ -68,7 +69,7 @@ router.delete('/promotions/:id', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL')
 
 // POST /api/poles/:id/formations — AJOUT : Directeur DES uniquement
 // Champs : code (sigle) + nom complet + cycle (LICENCE | MASTER)
-router.post('/:id/formations', auth, requireRole('DIRECTEUR_DES'), (req, res) => {
+router.post('/:id/formations', auth, requirePerm('referentiel.creer'), (req, res) => {
   const { nom, code, cycle } = req.body;
   if (!code?.trim()) return res.status(400).json({ error: 'Abréviation (sigle) requise' });
   if (!nom?.trim()) return res.status(400).json({ error: 'Nom complet requis' });
@@ -84,7 +85,7 @@ router.post('/:id/formations', auth, requireRole('DIRECTEUR_DES'), (req, res) =>
 });
 
 // PUT /api/poles/formations/:fid — édition (DES via alias, Direction, Admin)
-router.put('/formations/:fid', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.put('/formations/:fid', auth, requirePerm('referentiel.modifier'), (req, res) => {
   const db = getDb();
   const f = db.prepare('SELECT * FROM formations WHERE id = ?').get(req.params.fid);
   if (!f) return res.status(404).json({ error: 'Formation introuvable' });
@@ -96,7 +97,7 @@ router.put('/formations/:fid', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), 
 });
 
 // DELETE /api/poles/formations/:fid — demande à valider par le Vice-Recteur
-router.delete('/formations/:fid', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.delete('/formations/:fid', auth, requirePerm('referentiel.modifier'), (req, res) => {
   const db = getDb();
   const f = db.prepare('SELECT * FROM formations WHERE id = ?').get(req.params.fid);
   if (!f) return res.status(404).json({ error: 'Formation introuvable' });
@@ -105,7 +106,7 @@ router.delete('/formations/:fid', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'
 });
 
 // POST /api/poles — AJOUT de pôle : Directeur DES uniquement
-router.post('/', auth, requireRole('DIRECTEUR_DES'), (req, res) => {
+router.post('/', auth, requirePerm('referentiel.creer'), (req, res) => {
   const { code, nom } = req.body;
   if (!code) return res.status(400).json({ error: 'Code requis' });
   const db = getDb();
@@ -117,7 +118,7 @@ router.post('/', auth, requireRole('DIRECTEUR_DES'), (req, res) => {
   }
 });
 
-router.put('/:id', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.put('/:id', auth, requirePerm('referentiel.modifier'), (req, res) => {
   const { code, nom } = req.body;
   const db = getDb();
   db.prepare('UPDATE poles SET code = ?, nom = ? WHERE id = ?').run(code.toUpperCase(), nom || null, req.params.id);
@@ -125,7 +126,7 @@ router.put('/:id', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) =
 });
 
 // DELETE /api/poles/:id — demande à valider par le Vice-Recteur
-router.delete('/:id', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.delete('/:id', auth, requirePerm('referentiel.modifier'), (req, res) => {
   const db = getDb();
   const p = db.prepare('SELECT * FROM poles WHERE id = ?').get(req.params.id);
   if (!p) return res.status(404).json({ error: 'Pôle introuvable' });

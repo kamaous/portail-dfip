@@ -3,9 +3,11 @@ import api from '../lib/api';
 import toast from 'react-hot-toast';
 import { Plus, BookOpen, Trash2, AlertTriangle, Calendar, LayoutGrid, GanttChartSquare, List } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { peut, limitePole } from '../lib/permissions';
 import { useMemo } from 'react';
 import { BoutonSignaler, PanneauSignalements } from '../components/Signalements';
 import PlageDates from '../components/PlageDates';
+import InvitationFiche from '../components/InvitationFiche';
 import { useNavigate } from 'react-router-dom';
 
 /* Couleur des bandes d'incident selon la gravité (légende propre aux modules) */
@@ -430,7 +432,8 @@ function ListeTutorats({ tutorats, onOuvrir }) {
 }
 
 function ModalTutorat({ poles, promotions, annees, user, defaultDebut, onClose, onCreated }) {
-  const estRF = user?.role === 'RESPONSABLE_FORMATION'; // pôle verrouillé + fiche soumise à validation
+  const estRF = user?.role === 'RESPONSABLE_FORMATION' || limitePole(user); // pôle verrouillé
+  const aValider = !peut(user, 'tutorat.valider');                           // fiche soumise à validation
   const [form, setForm] = useState({
     annee_id: annees.find(a => a.active)?.id || '',
     pole_id: estRF && user?.pole_id ? String(user.pole_id) : '',   // pôle verrouillé pour un responsable de formation
@@ -495,10 +498,10 @@ function ModalTutorat({ poles, promotions, annees, user, defaultDebut, onClose, 
     const succes = lignes.length - echecs.length;
 
     if (succes > 0) {
-      toast.success(estRF
+      toast.success(aValider
         ? `${succes} fiche(s) soumise(s) au Chef de division Technopédagogie pour validation`
         : `${succes} fiche(s) de suivi créée(s)`);
-      onCreated();
+      onCreated(resultats.filter(r => r.status === 'fulfilled').map(r => r.value.data.id));
     }
     if (echecs.length === 0) {
       onClose();
@@ -518,7 +521,7 @@ function ModalTutorat({ poles, promotions, annees, user, defaultDebut, onClose, 
           <button onClick={onClose} className="text-slate-400 hover:text-slate-600">✕</button>
         </div>
         <form onSubmit={submit} className="p-5 space-y-4">
-          {estRF && (
+          {aValider && (
             <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 text-xs text-blue-800">
               ℹ️ Vos fiches seront <strong>soumises au Chef de division Technopédagogie</strong> pour validation
               avant le démarrage du suivi PLATEFORMES ET TUTORATS.
@@ -814,6 +817,12 @@ export default function Tutorat() {
     }
   }
 
+  // Popup : le chef Technopédagogie renseigne la fiche juste après l'avoir créée ou validée
+  const [invitation, setInvitation] = useState(null);
+  function inviter(ids) {
+    if (ids?.length && peut(user, 'tutorat.valider')) { setDetailId(null); setInvitation(prec => [...new Set([...(prec || []), ...ids])]); }
+  }
+
   async function valider(id, decision) {
     if (decision === 'REJETEE' && !confirm('Rejeter cette fiche de suivi ?')) return;
     try {
@@ -822,6 +831,7 @@ export default function Tutorat() {
         ? 'Fiche validée — le suivi PLATEFORMES ET TUTORATS démarre'
         : 'Fiche rejetée — le responsable de formation est notifié');
       load();
+      if (decision === 'VALIDEE') inviter([id]);
     } catch (err) { toast.error(err.response?.data?.error || 'Erreur'); }
   }
 
@@ -852,24 +862,24 @@ export default function Tutorat() {
       load();
     } catch (err) { toast.error(err.response?.data?.error || 'Erreur'); }
   }
-  const estCreateurFiche = (t) => user?.role === 'RESPONSABLE_FORMATION' && user?.id === t.created_by;
+  const estCreateurFiche = (t) => (user?.role === 'RESPONSABLE_FORMATION' || (user?.perso && peut(user, 'tutorat.creer'))) && user?.id === t.created_by;
 
   // Suppression / modification : Chefs de division (Technopédagogie + DFE), Directeur DFIP, Admin
-  const canDelete = ['CHEF_DIV_TECHNOPEDAGOGIE', 'CHEF_DIV_EVALUATION', 'DIRECTEUR', 'ADMIN_PORTAIL'].includes(user?.role);
-  const canWrite = ['CHEF_DIV_TECHNOPEDAGOGIE', 'CHEF_DIV_EVALUATION', 'DIRECTEUR', 'ADMIN_PORTAIL'].includes(user?.role);
+  const canDelete = peut(user, 'tutorat.supprimer');
+  const canWrite = peut(user, 'tutorat.suivre');
   // La VALIDATION des fiches soumises reste au Chef de division Technopédagogie
-  const canValider = ['CHEF_DIV_TECHNOPEDAGOGIE', 'DIRECTEUR', 'ADMIN_PORTAIL'].includes(user?.role);
+  const canValider = peut(user, 'tutorat.valider');
   // Création des fiches : Responsable pédagogique du pôle (les RF consultent et signalent)
   // Création : Responsable de FORMATION (le Responsable pédagogique délibère, il ne crée pas)
-  const canCreate = ['RESPONSABLE_FORMATION', 'CHEF_DIV_TECHNOPEDAGOGIE', 'DIRECTEUR', 'ADMIN_PORTAIL'].includes(user?.role);
-  const peutSignaler = user?.role === 'RESPONSABLE_FORMATION';
-  const canSetDemarrage = ['DIRECTEUR', 'CHEF_DIV_TECHNOPEDAGOGIE', 'ADMIN_PORTAIL'].includes(user?.role);
+  const canCreate = peut(user, 'tutorat.creer');
+  const peutSignaler = user?.role === 'RESPONSABLE_FORMATION' || (user?.perso && peut(user, 'signalements.creer'));
+  const canSetDemarrage = canValider && !limitePole(user);
   const anneeActive = annees.find(a => a.active);
 
   // Vue limitée au pôle : responsables de formation uniquement
   // (Directeurs de pôle et Responsables pédagogiques voient TOUS les pôles, comme la direction)
   const ROLES_POLE = ['MEMBRE_POLE', 'RESPONSABLE_FORMATION', 'ENSEIGNANT', 'ETUDIANT'];
-  const poleCodeUser = ROLES_POLE.includes(user?.role) && user?.pole_id
+  const poleCodeUser = (ROLES_POLE.includes(user?.role) || limitePole(user)) && user?.pole_id
     ? poles.find(p => p.id === user.pole_id)?.code || null
     : null;
   useEffect(() => { if (poleCodeUser) setSegment(poleCodeUser); }, [poleCodeUser]);
@@ -1151,7 +1161,8 @@ export default function Tutorat() {
         </div>
       )}
 
-      {modal && <ModalTutorat poles={poles} promotions={promotions} annees={annees} user={user} defaultDebut={modalDate} onClose={() => setModal(false)} onCreated={load} />}
+      {modal && <ModalTutorat poles={poles} promotions={promotions} annees={annees} user={user} defaultDebut={modalDate} onClose={() => setModal(false)} onCreated={(ids) => { load(); inviter(ids); }} />}
+      {invitation && !modal && <InvitationFiche module="tutorat" ids={invitation} onClose={() => { setInvitation(null); load(); }} />}
       {retardModal && <ModalRetard fiche={retardModal} onClose={() => setRetardModal(null)} onDone={() => { setRetardModal(null); }} />}
 
       {/* Popup détails d'une fiche (depuis la vue planning) */}

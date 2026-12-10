@@ -6,6 +6,7 @@ import { Plus, AlertTriangle, CheckCircle, MessageSquare, ChevronDown, LayoutGri
 import { formatDistanceToNow, format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { useAuth } from '../context/AuthContext';
+import { peut } from '../lib/permissions';
 import PlageDates from '../components/PlageDates';
 import { useTimeline, Overlays, BandeauVacances, EnTeteUnites, FondGrille, ZoomBar } from './PlanningAnnuel';
 
@@ -421,9 +422,9 @@ function IncidentCard({ incident, onRefresh, onEdit }) {
     toast.success('Commentaire ajouté');
   }
 
-  const canResolve = ['DIRECTEUR', 'CHEF_SERVICE', 'ADMIN_PORTAIL'].includes(user?.role) || incident.assigne_a === user?.id;
+  const canResolve = user?.role === 'CHEF_SERVICE' || peut(user, 'incidents.resoudre') || incident.assigne_a === user?.id;
   // La résolution DÉCISIONNELLE (effet sur les dates) appartient au Directeur DFIP
-  const canDecider = ['DIRECTEUR', 'ADMIN_PORTAIL'].includes(user?.role);
+  const canDecider = peut(user, 'incidents.resoudre');
 
   return (
     <div className="card hover:shadow-md transition-shadow">
@@ -548,7 +549,7 @@ export default function Incidents() {
       api.get('/incidents/stats'),
       api.get('/poles'),
       api.get('/poles/promotions'),
-      api.get('/users'),
+      api.get('/users').catch(() => ({ data: [] })), // réservé à l'administration : liste vide sinon
       api.get('/dashboard/annees'),
       api.get('/calendrier-academique/vacances'),
       api.get('/calendrier-academique/feries'),
@@ -594,7 +595,7 @@ export default function Incidents() {
           <p className="text-slate-500 text-sm">{incidents.length} incident(s)</p>
         </div>
         {/* Remontée réservée : Responsables pédagogiques, Chef div DFE, Chef div Technopédagogie */}
-        {['RESPONSABLE_PEDAGOGIQUE', 'CHEF_DIV_EVALUATION', 'CHEF_DIV_TECHNOPEDAGOGIE', 'DIRECTEUR', 'ADMIN_PORTAIL'].includes(user?.role) && (
+        {peut(user, 'incidents.declarer') && (
           <button onClick={() => setModal(true)} className="btn-danger flex items-center gap-2">
             <Plus size={16} /> Signaler un incident
           </button>

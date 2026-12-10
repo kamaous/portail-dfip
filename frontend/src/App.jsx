@@ -19,6 +19,8 @@ import Rapport from './pages/Rapport';
 import Statistiques from './pages/Statistiques';
 import CalendrierExamens from './pages/CalendrierExamens';
 import Referentiel from './pages/Referentiel';
+import Moodle from './pages/Moodle';
+import { peut, pageAccueil } from './lib/permissions';
 
 // Rôles « visiteurs » : lecture seule du planning annuel uniquement
 export const ROLES_VISITEURS = ['RECTEUR', 'VICE_RECTEUR', 'DIRECTEUR_DES', 'SCOLARITE', 'MEMBRE_POLE', 'ENSEIGNANT', 'ETUDIANT'];
@@ -29,7 +31,9 @@ import Utilisateurs from './pages/Utilisateurs';
 import Poles from './pages/Poles';
 import Connexions from './pages/Connexions';
 
-function ProtectedRoute({ children, roles }) {
+// roles : rôles standards admis ; perm : permission(s) exigée(s) d'un profil à permissions propres
+// (et de tous quand roles n'est pas précisé)
+function ProtectedRoute({ children, roles, perm }) {
   const { user, loading } = useAuth();
 
   if (loading) return (
@@ -44,7 +48,8 @@ function ProtectedRoute({ children, roles }) {
   if (user.must_change_password && window.location.pathname !== '/changer-mot-de-passe') {
     return <Navigate to="/changer-mot-de-passe" replace />;
   }
-  if (roles && !roles.includes(user.role)) return <Navigate to="/" replace />;
+  const permise = !perm || peut(user, ...[].concat(perm));
+  if (user.perso || !roles ? !permise : !roles.includes(user.role)) return <Navigate to={user.perso ? pageAccueil(user) : '/'} replace />;
   return children;
 }
 
@@ -66,52 +71,54 @@ function AppRoutes() {
 
       <Route path="/" element={
         <ProtectedRoute>
-          {ROLES_VISITEURS.includes(user?.role)
+          {user?.perso && !peut(user, 'tableau.voir')
+            ? <Navigate to={pageAccueil(user)} replace />
+            : ROLES_VISITEURS.includes(user?.role)
             ? <Navigate to="/planning" replace />
             : <Layout><Dashboard /></Layout>}
         </ProtectedRoute>
       } />
       {/* Rapport PDF imprimable (hors mise en page du portail) */}
       <Route path="/rapport" element={
-        <ProtectedRoute roles={ROLES_METIER}><Rapport /></ProtectedRoute>
+        <ProtectedRoute perm="resume.voir" roles={ROLES_METIER}><Rapport /></ProtectedRoute>
       } />
       {/* Calendrier d'examens imprimable par cursus */}
       <Route path="/calendrier-examens" element={
-        <ProtectedRoute roles={ROLES_METIER}><CalendrierExamens /></ProtectedRoute>
+        <ProtectedRoute perm="evaluations.voir" roles={ROLES_METIER}><CalendrierExamens /></ProtectedRoute>
       } />
       <Route path="/statistiques" element={
-        <ProtectedRoute roles={[...ROLES_METIER, 'CHARGE_SCOLARITE', 'DIRECTEUR_DEVES']}>
+        <ProtectedRoute perm="statistiques.voir" roles={[...ROLES_METIER, 'CHARGE_SCOLARITE', 'DIRECTEUR_DEVES']}>
           <Layout><Statistiques /></Layout>
         </ProtectedRoute>
       } />
       {/* Référentiel : gestion DES + validation des suppressions par le Vice-Recteur */}
       <Route path="/referentiel" element={
-        <ProtectedRoute roles={[...ROLES_METIER, 'VICE_RECTEUR', 'DIRECTEUR_DEVES']}>
+        <ProtectedRoute perm="referentiel.voir" roles={[...ROLES_METIER, 'VICE_RECTEUR', 'DIRECTEUR_DEVES']}>
           <Layout><Referentiel /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/resume" element={
-        <ProtectedRoute roles={ROLES_METIER}>
+        <ProtectedRoute perm="resume.voir" roles={ROLES_METIER}>
           <Layout><Resume /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/prevision" element={
-        <ProtectedRoute roles={ROLES_METIER}>
+        <ProtectedRoute perm="prevision.voir" roles={ROLES_METIER}>
           <Layout><Prevision /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/taches" element={
-        <ProtectedRoute roles={ROLES_METIER}>
+        <ProtectedRoute perm="taches.voir" roles={ROLES_METIER}>
           <Layout><Taches /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/tutorat" element={
-        <ProtectedRoute roles={ROLES_METIER}>
+        <ProtectedRoute perm="tutorat.voir" roles={ROLES_METIER}>
           <Layout><Tutorat /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/evaluations" element={
-        <ProtectedRoute roles={ROLES_METIER}>
+        <ProtectedRoute perm="evaluations.voir" roles={ROLES_METIER}>
           <Layout><Evaluations /></Layout>
         </ProtectedRoute>
       } />
@@ -120,17 +127,17 @@ function AppRoutes() {
       <Route path="/sessions" element={<Navigate to="/evaluations" replace />} />
       <Route path="/calendriers" element={<Navigate to="/" replace />} />
       <Route path="/incidents" element={
-        <ProtectedRoute roles={ROLES_METIER}>
+        <ProtectedRoute perm="incidents.voir" roles={ROLES_METIER}>
           <Layout><Incidents /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/reunions" element={
-        <ProtectedRoute roles={ROLES_METIER}>
+        <ProtectedRoute perm="reunions.voir" roles={ROLES_METIER}>
           <Layout><Reunions /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/calendrier-academique" element={
-        <ProtectedRoute roles={ROLES_METIER}>
+        <ProtectedRoute perm="calendrier.voir" roles={ROLES_METIER}>
           <Layout><CalendrierAcademique /></Layout>
         </ProtectedRoute>
       } />
@@ -140,8 +147,13 @@ function AppRoutes() {
         </ProtectedRoute>
       } />
       <Route path="/utilisateurs" element={
-        <ProtectedRoute roles={['DIRECTEUR', 'CHEF_SERVICE', 'ADMIN_PORTAIL']}>
+        <ProtectedRoute perm="utilisateurs.voir" roles={['DIRECTEUR', 'CHEF_SERVICE', 'ADMIN_PORTAIL']}>
           <Layout><Utilisateurs /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/moodle" element={
+        <ProtectedRoute perm={['moodle.lier', 'moodle.voir_tout']}>
+          <Layout><Moodle /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/poles" element={
@@ -150,7 +162,7 @@ function AppRoutes() {
         </ProtectedRoute>
       } />
       <Route path="/connexions" element={
-        <ProtectedRoute roles={['DIRECTEUR', 'ADMIN_PORTAIL']}>
+        <ProtectedRoute perm="connexions.voir" roles={['DIRECTEUR', 'ADMIN_PORTAIL']}>
           <Layout><Connexions /></Layout>
         </ProtectedRoute>
       } />

@@ -212,7 +212,7 @@ export default function Taches() {
     setLoading(true);
     Promise.all([
       api.get(`/taches?mode=${mode}`),
-      api.get('/users')
+      api.get('/users').catch(() => ({ data: [] }))
     ]).then(([t, u]) => {
       setTaches(t.data);
       setUsers(u.data);

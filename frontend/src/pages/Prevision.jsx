@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import api from '../lib/api';
 import toast from 'react-hot-toast';
+import { useAuth } from '../context/AuthContext';
+import { peut } from '../lib/permissions';
+import InvitationFiche from '../components/InvitationFiche';
 import { BookOpen, ClipboardCheck, CalendarClock, RefreshCw, Check, Pencil, X, AlertTriangle, Info, Landmark } from 'lucide-react';
 
 /* Module PRÉVISION — anticiper les activités à partir du Planning annuel.
@@ -114,6 +117,8 @@ function CelluleEtape({ e, peutCreer, onCreer }) {
 }
 
 export default function Prevision() {
+  const { user } = useAuth();
+  const [invitation, setInvitation] = useState(null); // { module, ids } à renseigner après création
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [onglet, setOnglet] = useState('DFIP');
@@ -131,14 +136,19 @@ export default function Prevision() {
   }
   useEffect(load, []);
 
+  function inviter(etape, ids) {
+    const module = etape === 'TUTORAT' ? 'tutorat' : 'evaluations';
+    if (ids.length && peut(user, module === 'tutorat' ? 'tutorat.valider' : 'evaluations.suivre')) setInvitation({ module, ids });
+  }
+
   async function creer(pole, cohorte, semestre, formation, etape, debut, fin, silencieux) {
     const [url, body] = charge(data.annee, pole, cohorte, semestre, formation, etape, debut, fin);
     try {
       const r = await api.post(url, body);
       // Contrôle de capacité désactivé par le Directeur DES : dépassement signalé, création faite
       if (r.data?.avertissement) toast(`${formation.code || formation.nom} ${semestre} : ${r.data.avertissement}`, { icon: '⚠️', duration: 8000 });
-      if (!silencieux) { toast.success(`${ETAPES[etape].court} ${formation.code || formation.nom} ${semestre} créé(e)`); load(); }
-      return true;
+      if (!silencieux) { toast.success(`${ETAPES[etape].court} ${formation.code || formation.nom} ${semestre} créé(e)`); load(); inviter(etape, [r.data.id]); }
+      return r.data.id;
     } catch (err) {
       toast.error(`${formation.code || formation.nom} ${semestre} : ${err.response?.data?.error || 'création impossible'}`, { duration: 8000 });
       return false;
@@ -151,10 +161,14 @@ export default function Prevision() {
       .filter(x => x.e && x.e.statut !== 'CREE');
     if (!cibles.length) return;
     if (!confirm(`Créer ${cibles.length} ${ETAPES[etape].label.toLowerCase()} (${cohorte.promotion} ${cohorte.niveau} ${sem.semestre}) avec les dates proposées ?`)) return;
-    let ok = 0;
-    for (const c of cibles) if (await creer(pole, cohorte, sem.semestre, c.f, etape, c.e.proposition.debut, c.e.proposition.fin, true)) ok++;
-    toast.success(`${ok} / ${cibles.length} créé(es)`);
+    const ids = [];
+    for (const c of cibles) {
+      const id = await creer(pole, cohorte, sem.semestre, c.f, etape, c.e.proposition.debut, c.e.proposition.fin, true);
+      if (id) ids.push(id);
+    }
+    toast.success(`${ids.length} / ${cibles.length} créé(es)`);
     load();
+    inviter(etape, ids);
   }
 
   const poles = data?.poles || [];
@@ -389,6 +403,7 @@ export default function Prevision() {
           </div>
         </div>
       )}
+      {invitation && <InvitationFiche key={invitation.ids.join()} module={invitation.module} ids={invitation.ids} onClose={() => { setInvitation(null); load(); }} />}
     </div>
   );
 }

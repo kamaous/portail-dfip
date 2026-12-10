@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import api from '../lib/api';
 import toast from 'react-hot-toast';
+import { peut } from '../lib/permissions';
 import { Flag, CheckCircle, ChevronDown } from 'lucide-react';
 
 /* Signalements de non-conformité :
@@ -73,8 +74,8 @@ export function PanneauSignalements({ cibleType, user }) {
   const [ouvert, setOuvert] = useState(true);
   const [reponses, setReponses] = useState({});
 
-  const peutTraiter = ['RESPONSABLE_PEDAGOGIQUE', 'DIRECTEUR', 'ADMIN_PORTAIL'].includes(user?.role);
-  const concerne = peutTraiter || ['RESPONSABLE_FORMATION', 'CHEF_SERVICE', 'CHEF_DIV_TECHNOPEDAGOGIE', 'CHEF_DIV_EVALUATION', 'RESPONSABLE_POLE'].includes(user?.role);
+  const peutTraiter = peut(user, 'signalements.traiter');
+  const concerne = peutTraiter || peut(user, 'signalements.creer') || ['RESPONSABLE_FORMATION', 'CHEF_SERVICE', 'CHEF_DIV_TECHNOPEDAGOGIE', 'CHEF_DIV_EVALUATION', 'RESPONSABLE_POLE'].includes(user?.role);
 
   function load() {
     if (!concerne) return;

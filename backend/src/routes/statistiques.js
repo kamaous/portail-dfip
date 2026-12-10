@@ -1,7 +1,8 @@
 const express = require('express');
 const { getDb } = require('../db/connection');
-const { auth, requireRole } = require('../middleware/auth');
+const { auth } = require('../middleware/auth');
 const { demanderSuppression } = require('./referentiel');
+const { peut, requirePerm } = require('../permissions');
 
 const router = express.Router();
 
@@ -13,7 +14,6 @@ const router = express.Router();
    - Simulateur d'évaluations : effectifs cumulés par ENO vs capacités */
 
 const GESTION = ['DIRECTEUR', 'ADMIN_PORTAIL'];
-const GESTION_ENO = ['DIRECTEUR', 'ADMIN_PORTAIL', 'DIRECTEUR_DEVES'];
 
 // Capacité effective d'un ENO : somme des salles disponibles si des salles sont
 // déclarées, sinon la capacité globale saisie
@@ -34,7 +34,7 @@ router.get('/eno', auth, (req, res) => {
   })));
 });
 
-router.post('/eno', auth, requireRole(...GESTION_ENO), (req, res) => {
+router.post('/eno', auth, requirePerm('statistiques.gerer_eno'), (req, res) => {
   const { nom, capacite, note } = req.body;
   if (!nom?.trim()) return res.status(400).json({ error: 'Nom requis' });
   const db = getDb();
@@ -50,7 +50,7 @@ router.put('/eno/:id', auth, (req, res) => {
   const db = getDb();
   const eno = db.prepare('SELECT * FROM enos WHERE id = ?').get(req.params.id);
   if (!eno) return res.status(404).json({ error: 'ENO introuvable' });
-  const estGestion = GESTION.includes(req.user.role) || req.user.role === 'DIRECTEUR_DEVES';
+  const estGestion = peut(req.user, 'statistiques.gerer_eno');
   const estCharge = req.user.role === 'CHARGE_SCOLARITE' && req.user.eno_id === eno.id;
   if (!estGestion && !estCharge) return res.status(403).json({ error: 'Réservé à l\'administration ou au Chargé de scolarité de cet ENO.' });
   const { nom, capacite, note, actif } = req.body;
@@ -66,7 +66,7 @@ router.put('/eno/:id', auth, (req, res) => {
 });
 
 // Suppression d'un ENO : demande à valider par le Vice-Recteur
-router.delete('/eno/:id', auth, requireRole(...GESTION_ENO), (req, res) => {
+router.delete('/eno/:id', auth, requirePerm('statistiques.gerer_eno'), (req, res) => {
   const db = getDb();
   const eno = db.prepare('SELECT * FROM enos WHERE id = ?').get(req.params.id);
   if (!eno) return res.status(404).json({ error: 'ENO introuvable' });
@@ -76,7 +76,7 @@ router.delete('/eno/:id', auth, requireRole(...GESTION_ENO), (req, res) => {
 
 /* Salles d'un ENO (Admin/Directeur, ou Chargé de scolarité de l'ENO) */
 function peutGererSalles(req, db, enoId) {
-  return GESTION.includes(req.user.role) || (req.user.role === 'CHARGE_SCOLARITE' && req.user.eno_id === Number(enoId));
+  return GESTION.includes(req.user.role) || (req.user.perso && peut(req.user, 'statistiques.gerer_eno')) || (req.user.role === 'CHARGE_SCOLARITE' && req.user.eno_id === Number(enoId));
 }
 router.post('/eno/:id/salles', auth, (req, res) => {
   const db = getDb();
@@ -144,7 +144,7 @@ router.get('/cursus', auth, (req, res) => {
 });
 
 // Saisie unitaire : Directeur DES UNIQUEMENT (rôle réel)
-router.put('/effectifs', auth, requireRole('DIRECTEUR_DES'), (req, res) => {
+router.put('/effectifs', auth, requirePerm('statistiques.effectifs'), (req, res) => {
   const { promotion_code, niveau, formation_id, eno_id, nombre } = req.body;
   if (!promotion_code || !niveau || !formation_id || !eno_id) return res.status(400).json({ error: 'Champs requis manquants' });
   const db = getDb();
@@ -158,7 +158,7 @@ router.put('/effectifs', auth, requireRole('DIRECTEUR_DES'), (req, res) => {
 });
 
 // Import en masse (fichier DES) : Directeur DES uniquement — crée ENO / formations manquantes puis upsert
-router.post('/effectifs/bulk', auth, requireRole('DIRECTEUR_DES'), (req, res) => {
+router.post('/effectifs/bulk', auth, requirePerm('statistiques.effectifs'), (req, res) => {
   const { lignes, capacites } = req.body; // lignes: [{promotion_code, niveau, pole_code, formation_code, formation_nom?, eno_nom, nombre}]
   if (!Array.isArray(lignes)) return res.status(400).json({ error: 'lignes[] requis' });
   const db = getDb();

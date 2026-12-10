@@ -1,6 +1,7 @@
 const express = require('express');
 const { getDb } = require('../db/connection');
-const { auth, requireRole } = require('../middleware/auth');
+const { auth } = require('../middleware/auth');
+const { peut, requirePerm, poleImpose, horsPerimetre } = require('../permissions');
 const { sendEmail, templates } = require('../services/email');
 
 const router = express.Router();
@@ -34,6 +35,7 @@ router.get('/', auth, (req, res) => {
     params.push(req.user.id, req.user.id, req.user.pole_id || -1);
   }
 
+  if (poleImpose(req.user) !== null) { query += ' AND (i.pole_id = ? OR i.signale_par = ?)'; params.push(poleImpose(req.user), req.user.id); }
   query += " ORDER BY CASE i.gravite WHEN 'CRITIQUE' THEN 1 WHEN 'HAUTE' THEN 2 WHEN 'MOYENNE' THEN 3 ELSE 4 END, i.created_at DESC";
   res.json(db.prepare(query).all(...params));
 });
@@ -89,13 +91,14 @@ const CONSEQ_EVAL = ['REPORT', 'ANNULATION', 'RALLONGE', 'ARRET', 'AUTRE'];
 // POST /api/incidents
 // Remontée d'incidents réservée aux : Responsables pédagogiques des pôles,
 // Chef division DFE (formations & évaluations), Chef division Technopédagogie (+ direction/admin)
-router.post('/', auth, requireRole('RESPONSABLE_PEDAGOGIQUE', 'CHEF_DIV_EVALUATION', 'CHEF_DIV_TECHNOPEDAGOGIE', 'DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.post('/', auth, requirePerm('incidents.declarer'), (req, res) => {
   const { titre, description, type_incident, gravite, pole_id, promo_filiere_id, module,
           date_incident, date_debut, date_fin, assigne_a,
           consequence_examens, consequence_tutorat, consequence_calendrier,
           conseq_eval, conseq_tutorat, promotion_id, formation_id, niveau, semestre_code, session_num,
           ref_type, ref_id } = req.body;
   if (!titre || !description) return res.status(400).json({ error: 'Nom et description détaillée requis' });
+  if (horsPerimetre(req.user, pole_id)) return res.status(403).json({ error: 'Choisissez votre pôle : votre profil y est limité.' });
   if (type_incident && !TYPES_INCIDENT.includes(type_incident) && !['ACADEMIQUE', 'ADMINISTRATIF', 'TECHNIQUE', 'COMPORTEMENT', 'RETARD', 'REPORT_EXAMEN', 'ANNULATION_EXAMEN'].includes(type_incident)) {
     return res.status(400).json({ error: 'Type d\'incident invalide' });
   }
@@ -234,7 +237,7 @@ router.get('/:id/cibles', auth, (req, res) => {
    - PROLONGER : fin + N jours       - REPORTER  : période décalée (durée conservée)
    - FIN_SEULE : nouvelle fin        - SUSPENDRE / ANNULER : changement d'état
    - INTACT    : dates conservées, décision documentée */
-router.post('/:id/resoudre', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (req, res) => {
+router.post('/:id/resoudre', auth, requirePerm('incidents.resoudre'), (req, res) => {
   const { decision, jours, nouvelle_date, nouvelle_fin, resolution, cibles } = req.body;
   if (!['PROLONGER', 'REPORTER', 'ANNULER', 'SUSPENDRE', 'FIN_SEULE', 'INTACT'].includes(decision)) {
     return res.status(400).json({ error: 'Décision invalide' });
@@ -246,6 +249,8 @@ router.post('/:id/resoudre', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (r
   const inc = db.prepare('SELECT * FROM incidents WHERE id = ?').get(req.params.id);
   if (!inc) return res.status(404).json({ error: 'Incident non trouvé' });
 
+  if (horsPerimetre(req.user, inc.pole_id)) return res.status(403).json({ error: 'Cet incident n\'appartient pas à votre pôle.' });
+
   const addJours = (dateStr, n) => {
     const d = new Date(`${dateStr}T00:00:00`); d.setDate(d.getDate() + n);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -253,9 +258,12 @@ router.post('/:id/resoudre', auth, requireRole('DIRECTEUR', 'ADMIN_PORTAIL'), (r
   const actions = [];
 
   // Cibles : cochées dans la boîte de dialogue, sinon l'élément lié à l'incident
-  const listeCibles = (Array.isArray(cibles) && cibles.length
+  const listeCibles0 = (Array.isArray(cibles) && cibles.length
     ? cibles.filter(c => ['TUTORAT', 'SESSION_EXAMEN'].includes(c.type) && c.id)
     : (inc.ref_type && inc.ref_id ? [{ type: inc.ref_type, id: inc.ref_id }] : []));
+  // Profil limité à un pôle : seules les fiches de son pôle
+  const listeCibles = listeCibles0.filter(c => poleImpose(req.user) === null
+    || !horsPerimetre(req.user, db.prepare(`SELECT pole_id FROM ${c.type === 'TUTORAT' ? 'tutorat' : 'sessions_examen'} WHERE id = ?`).get(c.id)?.pole_id));
 
   for (const cible of listeCibles) {
     if (cible.type === 'TUTORAT') {
@@ -351,6 +359,12 @@ router.put('/:id/statut', auth, (req, res) => {
   const db = getDb();
   const incident = db.prepare('SELECT * FROM incidents WHERE id = ?').get(req.params.id);
   if (!incident) return res.status(404).json({ error: 'Incident non trouvé' });
+
+  // Profil à permissions : résolution cochée, ou incident qui lui est assigné
+  if (req.user.perso && incident.assigne_a !== req.user.id
+      && (!peut(req.user, 'incidents.resoudre') || horsPerimetre(req.user, incident.pole_id))) {
+    return res.status(403).json({ error: 'Accès refusé — permission insuffisante' });
+  }
 
   const date_resolution = statut === 'RESOLU' ? "datetime('now')" : 'NULL';
   db.prepare(`

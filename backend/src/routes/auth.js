@@ -3,23 +3,23 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { v4: uuidv4 } = require('crypto').randomUUID ? { v4: () => require('crypto').randomUUID() } : require('crypto');
 const { getDb } = require('../db/connection');
-const { JWT_SECRET, JWT_EXPIRES_IN, ROLE_LABELS, ROLE_ALIAS, ROLES } = require('../config');
+const { JWT_SECRET, JWT_EXPIRES_IN, ROLE_LABELS } = require('../config');
+const { resoudreDroits } = require('../permissions');
 
 /* Le front reçoit le rôle EFFECTIF (alias appliqué : Coordonnateur → Admin,
    DES → Directeur ; profils personnalisés → leur rôle de base) pour que tous
    ses contrôles d'accès fonctionnent, et le libellé réel pour l'affichage. */
 function userPourFront(user, db) {
   const { password_hash, ...safe } = user;
-  let base = user.role, label = ROLE_LABELS[user.role] || user.role;
-  if (!ROLES.includes(user.role) && db) {
-    const prof = db.prepare('SELECT nom, base_role FROM profils WHERE code = ?').get(user.role);
-    if (prof) { base = prof.base_role; label = prof.nom; }
-  }
+  const d = resoudreDroits(db, user, true);
   return {
     ...safe,
-    role: ROLE_ALIAS[base] || base,
+    role: d?.role || user.role,
     role_reel: user.role,
-    role_label: label,
+    role_label: d?.profil?.nom || ROLE_LABELS[user.role] || user.role,
+    permissions: d ? [...d.permissions] : [],
+    perso: !!d?.perso,
+    perimetre: d?.perimetre || null,
   };
 }
 const { auth } = require('../middleware/auth');
