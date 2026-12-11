@@ -10,6 +10,8 @@ const router = express.Router();
 
 /* Anti-escalade : un profil ou un rôle à qui l'administrateur a délégué la gestion des comptes gère les comptes ordinaires seulement — jamais la
    direction, les administrateurs, ni un compte portant un profil personnalisé. */
+const { leverExpires } = require('../blocage');
+const { oublierTentatives } = require('./auth');
 const ROLES_SENSIBLES = ['ADMIN_PORTAIL', 'COORDONNATEUR', 'DIRECTEUR', 'DIRECTEUR_DES', 'DIRECTEUR_DEVES', 'RECTEUR', 'VICE_RECTEUR'];
 function compteReserve(req, ...roles) {
   return delegue(req.user, 'utilisateurs.gerer') && roles.filter(Boolean).some(r => !ROLES.includes(r) || ROLES_SENSIBLES.includes(r));
@@ -19,6 +21,7 @@ const refusReserve = (res) => res.status(403).json({ error: 'Compte ou rôle ré
 // GET /api/users — liste tous les utilisateurs (DIRECTEUR + ADMIN)
 router.get('/', auth, requirePerm('utilisateurs.voir'), (req, res) => {
   const db = getDb();
+  leverExpires(db);
   const users = db.prepare(`
     SELECT u.id, u.nom, u.prenom, u.email, u.role, u.service, u.actif, u.pole_id, u.eno_id,
            u.must_change_password, u.bloque, u.created_at, p.nom as pole_nom
@@ -231,7 +234,7 @@ router.post('/:id/supprimer', auth, requireRole('ADMIN_PORTAIL'), (req, res) => 
   });
 });
 
-// POST /api/users/:id/debloquer — lève le blocage après 3 tentatives échouées (ADMIN + DIRECTEUR)
+// POST /api/users/:id/debloquer — lève le blocage après des tentatives échouées (ADMIN + DIRECTEUR)
 router.post('/:id/debloquer', auth, requirePerm('utilisateurs.gerer'), (req, res) => {
   const db = getDb();
   const u = db.prepare('SELECT * FROM users WHERE id = ? AND supprime_le IS NULL').get(req.params.id);
@@ -240,6 +243,7 @@ router.post('/:id/debloquer', auth, requirePerm('utilisateurs.gerer'), (req, res
   db.prepare("UPDATE users SET bloque = 0, tentatives_echouees = 0, updated_at = datetime('now') WHERE id = ?").run(u.id);
   db.prepare('INSERT INTO audit_logs (user_id, action, module, detail) VALUES (?, ?, ?, ?)')
     .run(req.user.id, 'COMPTE_DEBLOQUE', 'USERS', u.email);
+  oublierTentatives(u.email);
   db.prepare('INSERT INTO notifications (user_id, titre, message, type) VALUES (?, ?, ?, ?)')
     .run(u.id, '🔓 Compte débloqué', 'Votre compte a été débloqué par l\'administration. Vous pouvez vous reconnecter.', 'SECURITE');
   res.json({ message: 'Compte débloqué' });

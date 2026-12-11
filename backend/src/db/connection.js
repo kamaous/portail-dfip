@@ -611,10 +611,12 @@ function runMigrations() {
   // Chargé de scolarité : rattaché à UN ENO
   addColumns('users', { eno_id: 'INTEGER' });
 
-  // Sécurité production : blocage du compte après 3 tentatives de connexion échouées
+  // Sécurité production : blocage du compte après des connexions échouées (réglages : blocage.js)
   addColumns('users', {
     bloque: 'INTEGER NOT NULL DEFAULT 0',
     tentatives_echouees: 'INTEGER NOT NULL DEFAULT 0',
+    bloque_le: 'TEXT',
+    dernier_echec_le: 'TEXT',
   });
 
   // Suppression d'un compte par l'administrateur : un compte ayant un historique est

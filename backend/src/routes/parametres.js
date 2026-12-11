@@ -2,6 +2,8 @@ const express = require('express');
 const { getDb } = require('../db/connection');
 const { auth, requireRole } = require('../middleware/auth');
 
+const blocage = require('../blocage');
+
 const router = express.Router();
 
 /* ===== Paramètres de plateforme =====
@@ -69,6 +71,39 @@ router.put('/controle-capacite', auth, requireRole('DIRECTEUR_DES'), (req, res) 
   db.prepare('INSERT INTO audit_logs (user_id, action, module, detail) VALUES (?, ?, ?, ?)')
     .run(req.user.id, 'PARAM_CONTROLE_CAPACITE', 'PARAMETRES', active ? 'ACTIVÉ' : 'DÉSACTIVÉ');
   res.json({ active });
+});
+
+/* Blocage des comptes après des connexions échouées : réglages de l'administrateur */
+function etatBlocage(db) {
+  blocage.leverExpires(db);
+  return {
+    reglages: blocage.reglages(db),
+    defauts: blocage.DEFAUTS,
+    comptes: db.prepare('SELECT id, nom, prenom, email, bloque_le, tentatives_echouees FROM users WHERE bloque = 1 AND actif = 1 AND supprime_le IS NULL ORDER BY bloque_le DESC').all(),
+    historique: db.prepare(`SELECT a.id, a.detail, a.created_at, u.nom, u.prenom FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id
+      WHERE a.action = 'PARAM_BLOCAGE' ORDER BY a.id DESC LIMIT 20`).all(),
+  };
+}
+router.get('/blocage-comptes', auth, requireRole('ADMIN_PORTAIL'), (req, res) => res.json(etatBlocage(getDb())));
+
+router.put('/blocage-comptes', auth, requireRole('ADMIN_PORTAIL'), (req, res) => {
+  const { valeur, erreur } = blocage.valider(req.body);
+  if (erreur) return res.status(400).json({ error: erreur });
+  const db = getDb();
+  const avant = blocage.reglages(db);
+  const texte = (c, v) => (typeof v === 'boolean' ? (v ? 'oui' : 'non') : c === 'tentatives' ? String(v) : v ? `${v} min` : c === 'duree' ? 'jusqu\'à l\'administrateur' : 'jamais');
+  const noms = { actif: 'Blocage actif', tentatives: 'Tentatives', duree: 'Durée', oubli: 'Oubli des échecs', recuperation: 'Déblocage par récupération', alerter: 'Alerte' };
+  const change = Object.keys(noms).filter(c => avant[c] !== valeur[c]);
+  if (change.length) {
+    db.transaction(() => {
+      setParam(db, 'blocage_comptes', JSON.stringify(valeur), req.user.id);
+      // Les nouvelles règles partent de zéro : personne n'est bloqué par d'anciens échecs
+      db.prepare('UPDATE users SET tentatives_echouees = 0 WHERE bloque = 0 AND tentatives_echouees > 0').run();
+      db.prepare('INSERT INTO audit_logs (user_id, action, module, detail) VALUES (?, ?, ?, ?)')
+        .run(req.user.id, 'PARAM_BLOCAGE', 'PARAMETRES', change.map(c => `${noms[c]} : ${texte(c, avant[c])} → ${texte(c, valeur[c])}`).join(' · '));
+    })();
+  }
+  res.json(etatBlocage(db));
 });
 
 module.exports = { router, getParam };

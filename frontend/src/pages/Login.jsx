@@ -31,7 +31,7 @@ export default function Login() {
       const data = err.response?.data || {};
       // Compte existant mais mot de passe erroné, ou compte bloqué : message persistant
       if (data.recuperation || err.response?.status === 423) {
-        setAlerte({ message: data.error, recuperation: !!data.recuperation });
+        setAlerte({ message: data.error, recuperation: !!data.recuperation, bloque: err.response?.status === 423 });
       } else {
         toast.error(data.error || 'Connexion impossible');
       }
@@ -107,7 +107,7 @@ export default function Login() {
                 </div>
               </div>
               {alerte && (
-                <div className={`rounded-xl border px-4 py-3 text-sm ${alerte.recuperation ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-red-50 border-red-300 text-red-800'}`}>
+                <div className={`rounded-xl border px-4 py-3 text-sm ${alerte.recuperation && !alerte.bloque ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-red-50 border-red-300 text-red-800'}`}>
                   <p className="flex gap-2">
                     <AlertTriangle size={17} className="shrink-0 mt-0.5" />
                     <span>{alerte.message}</span>

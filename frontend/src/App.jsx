@@ -3,6 +3,7 @@ import { Toaster } from 'react-hot-toast';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import Layout from './components/Layout';
 import Login from './pages/Login';
+import BlocageComptes from './pages/BlocageComptes';
 import ChangePassword from './pages/ChangePassword';
 import { MotDePasseOublie, ReinitialiserMotDePasse } from './pages/MotDePasseOublie';
 import Dashboard from './pages/Dashboard';
@@ -159,6 +160,11 @@ function AppRoutes() {
       <Route path="/roles" element={
         <ProtectedRoute roles={['ADMIN_PORTAIL']}>
           <Layout><Roles /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/blocage-comptes" element={
+        <ProtectedRoute roles={['ADMIN_PORTAIL']}>
+          <Layout><BlocageComptes /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/moodle" element={

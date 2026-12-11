@@ -280,7 +280,7 @@ export default function Utilisateurs() {
   function resetPassword(u) { setResetModal(u); }
 
   async function debloquer(u) {
-    if (!confirm(`Débloquer le compte de ${u.prenom} ${u.nom} ?\n(Il avait été bloqué après 3 tentatives de connexion échouées.)`)) return;
+    if (!confirm(`Débloquer le compte de ${u.prenom} ${u.nom} ?\n(Il avait été bloqué après trop de tentatives de connexion échouées.)`)) return;
     try {
       await api.post(`/users/${u.id}/debloquer`);
       toast.success('Compte débloqué — l\'utilisateur peut se reconnecter');
@@ -404,7 +404,7 @@ export default function Utilisateurs() {
                     {u.actif ? 'Actif' : 'Inactif'}
                   </span>
                   {u.bloque === 1 && (
-                    <span className="badge bg-red-100 text-red-700 ml-1" title="Bloqué après 3 tentatives de connexion échouées">🔒 Bloqué</span>
+                    <span className="badge bg-red-100 text-red-700 ml-1" title="Bloqué après trop de tentatives de connexion échouées">🔒 Bloqué</span>
                   )}
                 </td>
                 <td className="px-4 py-3">
@@ -416,7 +416,7 @@ export default function Utilisateurs() {
                       <RefreshCw size={15} />
                     </button>
                     {u.bloque === 1 && (
-                      <button onClick={() => debloquer(u)} className="p-1.5 text-green-600 hover:bg-green-50 rounded font-bold" title="Débloquer le compte (3 tentatives échouées)">
+                      <button onClick={() => debloquer(u)} className="p-1.5 text-green-600 hover:bg-green-50 rounded font-bold" title="Débloquer le compte">
                         🔓
                       </button>
                     )}
