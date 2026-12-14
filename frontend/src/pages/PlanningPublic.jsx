@@ -8,16 +8,13 @@ import { useTimelineFenetre, BarreZoom, BarreZoomV, OverlaysDevant, BandeauVacan
    mêmes commandes que le planning connecté : zoom temporel continu (barre à
    2 poignées + défilement), zoom vertical, en-tête et 1re colonne FIGÉS. */
 const JOUR_MS = 86400000;
+/* Vue publique : seuls les calendriers des pôles sont montrés (ni Rectorat, ni DFIP & DES) */
 const SEGMENTS = {
-  RECTORAT: { label: 'UN-CHK (Rectorat)', color: '#1e3a5f', light: '#e8eef5' },
-  DFIP_DES: { label: "Direction de la Formation et de l'Ingénierie pédagogique (DFIP) & Direction des Etudes et de la Scolarité (DES)", color: '#0e7490', light: '#e6f4f7' },
   PSEJA: { label: "Pôle Sciences économiques, juridiques et de l'Administration (PSEJA)", color: '#ea580c', light: '#fdeee3' },
   PSTN: { label: 'Pôle Sciences, Technologies et Numérique (PSTN)', color: '#16a34a', light: '#e8f6ec' },
   PLSHE: { label: "Pôle Lettres, Sciences humaines et de l'Education (PLSHE)", color: '#6d28d9', light: '#f0e9fb' },
 };
 const LIGNES_DEFAUT = {
-  RECTORAT: ["Découpage de l'année"],
-  DFIP_DES: ['Inscriptions', 'Cours transversaux', 'Réinscriptions', 'Demandes de dérogation', 'Formation des tuteurs', 'Évaluations SEJA', 'Évaluations STN', 'Évaluations LSHE'],
   PSEJA: ['Licence 1', 'Licence 2', 'Licence 3', 'Master 1', 'Master 2'],
   PSTN: ['Licence 1', 'Licence 2', 'Licence 3', 'Master 1', 'Master 2'],
   PLSHE: ['Licence 1', 'Licence 2', 'Licence 3', 'Master 1', 'Master 2'],
@@ -142,7 +139,7 @@ export default function PlanningPublic() {
           reperes={[
             ...activites.map(a => ({
               t0: Date.parse(a.date_debut), t1: Date.parse(a.date_fin) + JOUR_MS,
-              color: (SEGMENTS[a.segment] || SEGMENTS.RECTORAT).color,
+              color: (SEGMENTS[a.segment] || { color: '#64748b' }).color,
             })),
             ...(data?.vacances || []).map(v => ({ t0: Date.parse(v.date_debut), t1: Date.parse(v.date_fin) + JOUR_MS, color: '#ef4444' })),
           ]}

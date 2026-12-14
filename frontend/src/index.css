@@ -1,5 +1,22 @@
 @import "tailwindcss";
 
+/* Pointeur : main sur tout ce qui est cliquable, interdit sur ce qui est désactivé.
+   (Tailwind 4 remet par défaut la flèche sur les boutons.) Les éléments cliquables
+   qui ne sont pas des boutons ou des liens reçoivent la classe cursor-pointer. */
+@layer base {
+  button, [role="button"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"],
+  a[href], summary, select, label[for], label:has(> input[type="checkbox"]), label:has(> input[type="radio"]),
+  input[type="checkbox"], input[type="radio"], input[type="range"], input[type="color"],
+  input[type="file"], input[type="file"]::file-selector-button,
+  input[type="submit"], input[type="button"], input[type="reset"] {
+    cursor: pointer;
+  }
+  button:disabled, [aria-disabled="true"], select:disabled, input:disabled,
+  fieldset:disabled button, label:has(> input:disabled) {
+    cursor: not-allowed;
+  }
+}
+
 :root {
   --dfe-blue: #1e3a5f;
   --dfe-blue-light: #2563eb;

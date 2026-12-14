@@ -3,6 +3,7 @@ const { getDb } = require('../db/connection');
 const { auth, requireRole } = require('../middleware/auth');
 
 const blocage = require('../blocage');
+const smtp = require('../smtp');
 
 const router = express.Router();
 
@@ -104,6 +105,67 @@ router.put('/blocage-comptes', auth, requireRole('ADMIN_PORTAIL'), (req, res) =>
     })();
   }
   res.json(etatBlocage(db));
+});
+
+/* Serveur d'envoi des emails (SMTP) : réglages de l'administrateur.
+   Le mot de passe n'est jamais renvoyé ; laissé vide, il est conservé. */
+function etatSmtp(db) {
+  return {
+    ...smtp.pourFront(db),
+    historique: db.prepare(`SELECT a.id, a.detail, a.created_at, u.nom, u.prenom FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id
+      WHERE a.action IN ('PARAM_SMTP', 'ESSAI_SMTP') ORDER BY a.id DESC LIMIT 20`).all(),
+  };
+}
+router.get('/smtp', auth, requireRole('ADMIN_PORTAIL'), (req, res) => res.json(etatSmtp(getDb())));
+
+router.put('/smtp', auth, requireRole('ADMIN_PORTAIL'), (req, res) => {
+  const db = getDb();
+  const avant = smtp.lire(db);
+  const { valeur, erreur } = smtp.valider(req.body, avant);
+  if (erreur) return res.status(400).json({ error: erreur });
+  const noms = { actif: 'Serveur du portail', hote: 'Serveur', port: 'Port', securite: 'Sécurité', utilisateur: 'Identifiant',
+    expediteur_nom: 'Nom de l\'expéditeur', expediteur_adresse: 'Adresse de l\'expéditeur', repondre_a: 'Réponses à' };
+  const texte = (c, v) => (c === 'actif' ? (v ? 'activé' : 'désactivé') : v === '' ? '(vide)' : String(v));
+  const change = Object.keys(noms).filter(c => avant[c] !== valeur[c]).map(c => `${noms[c]} : ${texte(c, avant[c])} → ${texte(c, valeur[c])}`);
+  if (avant.mot_de_passe_chiffre !== valeur.mot_de_passe_chiffre) change.push(valeur.mot_de_passe_chiffre ? 'Mot de passe modifié' : 'Mot de passe effacé');
+  if (change.length) {
+    db.transaction(() => {
+      setParam(db, 'smtp', JSON.stringify(valeur), req.user.id);
+      db.prepare('INSERT INTO audit_logs (user_id, action, module, detail) VALUES (?, ?, ?, ?)')
+        .run(req.user.id, 'PARAM_SMTP', 'PARAMETRES', change.join(' · '));
+    })();
+  }
+  res.json(etatSmtp(db));
+});
+
+// Essai avec les valeurs du formulaire (sans les enregistrer) : 10 essais par 10 minutes et par administrateur
+const essais = new Map();
+router.post('/smtp/essai', auth, requireRole('ADMIN_PORTAIL'), async (req, res) => {
+  const maintenant = Date.now();
+  const recents = (essais.get(req.user.id) || []).filter(t => maintenant - t < 10 * 60 * 1000);
+  if (recents.length >= 10) return res.status(429).json({ error: 'Trop d\'essais : patientez quelques minutes.' });
+  essais.set(req.user.id, [...recents, maintenant]);
+
+  const db = getDb();
+  const { valeur, erreur } = smtp.valider({ ...req.body, actif: true }, smtp.lire(db));
+  if (erreur) return res.status(400).json({ error: erreur });
+  const destinataire = String(req.body.destinataire || '').trim();
+  if (!smtp.EMAIL.test(destinataire) || destinataire.length > 254) return res.status(400).json({ error: 'Adresse du destinataire de l\'essai invalide' });
+  const html = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden">
+    <div style="background:#1e3a5f;padding:20px;text-align:center"><h1 style="color:#fff;margin:0;font-size:18px">SUIVI PÉDAGOGIQUE - UnCHK</h1></div>
+    <div style="padding:28px"><p>Cet email confirme que le portail peut envoyer des messages avec le serveur <strong>${valeur.hote}</strong>.</p>
+    <p style="font-size:13px;color:#475569">Essai demandé depuis Administration → Serveur d'envoi.</p></div></div>`;
+  try {
+    await smtp.essayer(valeur, destinataire, html);
+    db.prepare('INSERT INTO audit_logs (user_id, action, module, detail) VALUES (?, ?, ?, ?)')
+      .run(req.user.id, 'ESSAI_SMTP', 'PARAMETRES', `Essai réussi : ${valeur.hote}:${valeur.port} → ${destinataire}`);
+    res.json({ ok: true, message: `Email d'essai envoyé à ${destinataire}` });
+  } catch (err) {
+    const message = smtp.expliquer(err);
+    db.prepare('INSERT INTO audit_logs (user_id, action, module, detail) VALUES (?, ?, ?, ?)')
+      .run(req.user.id, 'ESSAI_SMTP', 'PARAMETRES', `Essai échoué : ${valeur.hote}:${valeur.port} — ${message}`);
+    res.status(422).json({ error: message });
+  }
 });
 
 module.exports = { router, getParam };

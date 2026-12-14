@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import Layout from './components/Layout';
 import Login from './pages/Login';
 import BlocageComptes from './pages/BlocageComptes';
+import ServeurEnvoi from './pages/ServeurEnvoi';
 import ChangePassword from './pages/ChangePassword';
 import { MotDePasseOublie, ReinitialiserMotDePasse } from './pages/MotDePasseOublie';
 import Dashboard from './pages/Dashboard';
@@ -165,6 +166,11 @@ function AppRoutes() {
       <Route path="/blocage-comptes" element={
         <ProtectedRoute roles={['ADMIN_PORTAIL']}>
           <Layout><BlocageComptes /></Layout>
+        </ProtectedRoute>
+      } />
+      <Route path="/serveur-envoi" element={
+        <ProtectedRoute roles={['ADMIN_PORTAIL']}>
+          <Layout><ServeurEnvoi /></Layout>
         </ProtectedRoute>
       } />
       <Route path="/moodle" element={

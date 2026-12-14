@@ -1,12 +1,8 @@
-const nodemailer = require('nodemailer');
-const { SMTP } = require('../config');
+const { getDb } = require('../db/connection');
+const smtp = require('../smtp');
 
-const transporter = nodemailer.createTransport({
-  host: SMTP.host,
-  port: SMTP.port,
-  secure: SMTP.secure,
-  auth: { user: SMTP.user, pass: SMTP.pass }
-});
+/* Le serveur d'envoi est celui réglé par l'administrateur (Administration → Serveur d'envoi),
+   ou à défaut celui du fichier de configuration. */
 
 /* EMAIL_MODE=console : aucun email n'est envoyé, il est affiché dans la console
    (travail en local sur une copie des données réelles sans écrire aux utilisateurs). */
@@ -17,10 +13,13 @@ async function sendEmail({ to, subject, html }) {
     return true;
   }
   try {
-    await transporter.sendMail({ from: SMTP.from, to, subject, html });
+    const t = smtp.transportActuel(getDb());
+    await t.transport.sendMail({ from: t.from, replyTo: t.replyTo, to, subject, html });
+    smtp.noterEnvoi(true);
     return true;
   } catch (err) {
     console.error('[EMAIL ERROR]', err.message);
+    smtp.noterEnvoi(false, smtp.expliquer(err));
     return false;
   }
 }

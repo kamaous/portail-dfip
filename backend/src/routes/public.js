@@ -4,7 +4,10 @@ const { getDb } = require('../db/connection');
 const router = express.Router();
 
 /* Accès VISITEUR sans compte : consultation du planning annuel uniquement (lecture seule).
-   Aucune donnée nominative n'est exposée. */
+   Aucune donnée nominative n'est exposée. Seuls les calendriers des pôles sont publics :
+   les segments Rectorat et DFIP & DES ne sont pas transmis. */
+const SEGMENTS_PUBLICS = ['PSEJA', 'PSTN', 'PLSHE'];
+const enSql = SEGMENTS_PUBLICS.map(() => '?').join(', ');
 router.get('/planning', (req, res) => {
   const db = getDb();
   const annees = db.prepare('SELECT id, libelle, active FROM annees_academiques ORDER BY libelle DESC').all();
@@ -14,12 +17,12 @@ router.get('/planning', (req, res) => {
 
   const activites = db.prepare(`
     SELECT id, segment, ligne, libelle, date_debut, date_fin, couleur, type, sous_type
-    FROM planning_activites WHERE annee_id = ?
+    FROM planning_activites WHERE annee_id = ? AND segment IN (${enSql})
     ORDER BY segment, ligne, date_debut
-  `).all(annee_id);
+  `).all(annee_id, ...SEGMENTS_PUBLICS);
   const vacances = db.prepare('SELECT libelle, date_debut, date_fin FROM vacances WHERE annee_id = ? OR annee_id IS NULL ORDER BY date_debut').all(annee_id);
   const feries = db.prepare('SELECT date, libelle, recurrent FROM jours_feries ORDER BY date').all();
-  const lignes = db.prepare('SELECT segment, nom FROM planning_lignes ORDER BY segment, ordre, nom').all();
+  const lignes = db.prepare(`SELECT segment, nom FROM planning_lignes WHERE segment IN (${enSql}) ORDER BY segment, ordre, nom`).all(...SEGMENTS_PUBLICS);
 
   res.json({ annees, annee_id, activites, vacances, feries, lignes });
 });

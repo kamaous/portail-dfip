@@ -5,7 +5,7 @@ import {
   LayoutDashboard, Users, CheckSquare, BookOpen, ClipboardList,
   AlertTriangle, Bell, LogOut, Settings,
   Building2, Calendar, ClipboardCheck, CalendarOff, Video,
-  PanelLeftClose, PanelLeftOpen, GanttChartSquare, Gauge, BarChart3, Menu, CalendarClock, GraduationCap, ShieldCheck, Lock
+  PanelLeftClose, PanelLeftOpen, GanttChartSquare, Gauge, BarChart3, Menu, CalendarClock, GraduationCap, ShieldCheck, Lock, MailCheck
 } from 'lucide-react';
 
 // Menu d'un profil à permissions propres : [permission, adresse, icône, libellé]
@@ -225,6 +225,7 @@ export default function Layout({ children }) {
               <NavItem to="/utilisateurs" icon={Users} label="Utilisateurs" open={open} />
               {isAdmin && <NavItem to="/roles" icon={ShieldCheck} label="Rôles et permissions" open={open} />}
               {isAdmin && <NavItem to="/blocage-comptes" icon={Lock} label="Blocage des comptes" open={open} />}
+              {isAdmin && <NavItem to="/serveur-envoi" icon={MailCheck} label="Serveur d'envoi" open={open} />}
               <NavItem to="/referentiel" icon={Building2} label="Référentiel" open={open} />
               <NavItem to="/poles" icon={Building2} label="Pôles & Filières" open={open} />
               {(isAdmin || isDirecteur) && (

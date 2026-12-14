@@ -50,6 +50,30 @@ const fmtDuree = (e) => { const n = dureeJours(e); return n ? `${n} j` : '—'; 
 const fmtSemestre = (x) => x.niveau && x.semestre_code ? `${x.niveau}-Semestre ${x.semestre_code.replace('S', '')}` : (x.semestre_code || '—');
 const nomProgramme = (x) => x.formation_code || x.formation_nom || (x.pole_code ? `${x.pole_code} (pôle)` : '(pôle entier)');
 
+/* Regroupement par semestre à l'intérieur d'un niveau (S1, S2… dans l'ordre),
+   l'ordre des lignes à l'intérieur de chaque semestre est conservé */
+function parSemestre(items) {
+  const cles = [...new Set(items.map(x => x.semestre_code || ''))]
+    .sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'fr', { numeric: true }));
+  return cles.map(sem => {
+    const deSem = items.filter(x => (x.semestre_code || '') === sem);
+    return { sem, label: sem ? fmtSemestre(deSem[0]) : 'Semestre non précisé', items: deSem };
+  });
+}
+
+/* Ligne d'en-tête d'un semestre (sous la ligne du niveau) */
+function LigneSemestre({ label, detail, colSpan, pct }) {
+  return (
+    <tr className="bg-blue-50/60 border-y border-blue-100">
+      <td colSpan={pct === undefined ? colSpan : colSpan - 1} className="pl-8 pr-4 py-1.5 text-[12.5px] font-bold text-[#1e3a5f]">
+        <span className="inline-block w-1.5 h-4 rounded-full bg-[#1e3a5f]/60 align-middle mr-2" />
+        {label} <span className="font-medium text-slate-500 text-[11.5px]">— {detail}</span>
+      </td>
+      {pct !== undefined && <td className="px-4 py-1.5"><Barre pct={pct} /></td>}
+    </tr>
+  );
+}
+
 /* Statut du suivi (colonne DFIP), déduit de l'état réel de l'évaluation */
 function statutSuivi(e) {
   if (e.etat === 'SUSPENDU') return ['Examen suspendu', 'bg-violet-100 text-violet-700'];
@@ -371,7 +395,11 @@ export function ResumeCorps({ tutorats, evals, poles, incidents, loading, onRefr
                       </td>
                       <td className="px-4 py-2"><Barre pct={pctNiv} /></td>
                     </tr>,
-                    ...items.map(x => {
+                    ...parSemestre(items).flatMap(gs => [
+                      <LigneSemestre key={`promo-${gp.promo}-niv-${niv}-sem-${gs.sem}`} label={gs.label} colSpan={voletEval ? 7 : 6}
+                        pct={gs.items.reduce((s, x) => s + prog(x), 0) / gs.items.length}
+                        detail={`${gs.items.length} ${voletEval ? 'évaluation(s)' : 'programme(s)'} · ${gs.items.filter(estTermine).length} terminé(s)`} />,
+                      ...gs.items.map(x => {
                       const [lbl, cls] = voletEval ? statutSuivi(x) : (ETAT_TUT[etatTutoratAuto(x)] || ETAT_TUT.PAS_DEMARRE);
                       const debut = voletEval ? x.date_demarrage : x.date_debut;
                       const fin = voletEval ? x.date_fin_prevue : x.date_fin;
@@ -394,7 +422,7 @@ export function ResumeCorps({ tutorats, evals, poles, incidents, loading, onRefr
                           <td className="px-4 py-2"><Barre pct={voletEval ? progEval(x) : progTut(x)} /></td>
                         </tr>
                       );
-                    }),
+                    })]),
                   ];
                     }),
                   ];
@@ -470,7 +498,10 @@ export function ResumeCorps({ tutorats, evals, poles, incidents, loading, onRefr
                               {gn.niv ? NIVEAU_LABEL[gn.niv] : 'Autres niveaux'} <span className="font-normal normal-case">— {gn.items.length} formation(s) évaluée(s)</span>
                             </td>
                           </tr>,
-                          ...gn.items.map(e => {
+                          ...parSemestre(gn.items).flatMap(gs => [
+                            <LigneSemestre key={`promo-${g.promo}-pole-${gp.pole}-niv-${gn.niv || 'autres'}-sem-${gs.sem}`} label={gs.label} colSpan={7}
+                              detail={`${gs.items.length} évaluation(s) · ${gs.items.filter(e => e.etat_eval === 'EVAL_TERMINEES' || e.delib_etat === 'TERMINEE').length} terminée(s)`} />,
+                            ...gs.items.map(e => {
                             const [lbl, cls] = statutSuivi(e);
                             const pc = POLES_SEG[e.pole_code]?.color || '#64748b';
                             return (
@@ -493,7 +524,7 @@ export function ResumeCorps({ tutorats, evals, poles, incidents, loading, onRefr
                                   title={e.date_demarrage ? `${e.date_demarrage} → ${e.date_fin_prevue || '?'}` : ''}>{fmtDuree(e)}</td>
                               </tr>
                             );
-                          }),
+                          })]),
                         ]),
                       ];
                     }),
@@ -565,7 +596,11 @@ export function ResumeCorps({ tutorats, evals, poles, incidents, loading, onRefr
                               {gn.niv ? NIVEAU_LABEL[gn.niv] : 'Autres niveaux'} <span className="font-normal normal-case">— {gn.items.length} programme(s) suivi(s)</span>
                             </td>
                           </tr>,
-                          ...gn.items.map(t => {
+                          ...parSemestre(gn.items).flatMap(gs => [
+                            <LigneSemestre key={`tpromo-${g.promo}-pole-${gp.pole}-niv-${gn.niv || 'autres'}-sem-${gs.sem}`} label={gs.label} colSpan={6}
+                              pct={gs.items.reduce((s, t) => s + progTut(t), 0) / gs.items.length}
+                              detail={`${gs.items.length} programme(s) · ${gs.items.filter(t => etatTutoratAuto(t) === 'EN_COURS').length} en cours · ${gs.items.filter(t => etatTutoratAuto(t) === 'TERMINE').length} terminé(s)`} />,
+                            ...gs.items.map(t => {
                             const [lbl, cls] = ETAT_TUT[etatTutoratAuto(t)] || ETAT_TUT.PAS_DEMARRE;
                             const pc = POLES_SEG[t.pole_code]?.color || '#64748b';
                             return (
@@ -583,7 +618,7 @@ export function ResumeCorps({ tutorats, evals, poles, incidents, loading, onRefr
                                 <td className="px-4 py-2"><Barre pct={progTut(t)} /></td>
                               </tr>
                             );
-                          }),
+                          })]),
                         ]),
                       ];
                     }),

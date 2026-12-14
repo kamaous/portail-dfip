@@ -9,7 +9,9 @@ import { peut } from '../lib/permissions';
    plateformes liées, affiché dans le portail : mêmes vues, mêmes chiffres. */
 
 const VUES = [['progression', 'Progression'], ['animateurs', 'Animateurs'], ['etudiants', 'Étudiants et assiduité'],
-  ['sessions', 'Séances virtuelles'], ['quiz', 'Tentatives de quiz'], ['alertes', 'Alertes d\'absence']];
+  ['sessions', 'Séances virtuelles'], ['quiz', 'Tentatives de quiz'], ['alertes', 'Alertes d\'absence'],
+  ['activite', 'Qui a fait quoi'], ['journal', 'Journal des actions']];
+const TYPES_ACTION = { read: 'Consultation', create: 'Création ou dépôt', update: 'Modification', delete: 'Suppression' };
 const PALETTE = ['#2563eb', '#16a34a', '#ea580c', '#7c3aed', '#0d9488', '#db2777'];
 const ETATS_GROUPE = { autoformation: 'Autoformation', demarrage: 'Démarrage en cours', a_venir: 'À venir' };
 const PROFILS = { student: 'Étudiant', other: 'Animateur' };
@@ -233,6 +235,51 @@ function Quiz({ d, recherche }) {
   );
 }
 
+/* Rapport d'activité (journal de Moodle) : noms et rôles dans le cours, ni email ni adresse IP.
+   Envoyé par le plugin à partir de la version 1.6.0. */
+function AvisActivite({ a }) {
+  if (!a) return <div className="card text-sm text-slate-600">Cette plateforme n'envoie pas encore l'activité : le plugin « Suivi des formations » doit être mis à jour en version 1.6.0 ou plus.</div>;
+  if (!a.disponible) return <div className="card text-sm text-amber-800 bg-amber-50 border border-amber-200">Le journal standard de Moodle n'est pas activé sur cette plateforme : l'activité ne peut pas être lue.</div>;
+  if (!a.cours_lisibles.length) return <div className="card text-sm text-slate-600">Le compte Moodle lié n'a le droit de lire les journaux d'aucun de ces cours (permission « Voir les journaux du cours »).</div>;
+  return null;
+}
+const nomDe = (d, id) => (id ? (d.utilisateurs[id] || ['Non renseigné']).join(' ') : '');
+
+function QuiAFaitQuoi({ d, recherche }) {
+  const a = d.activite;
+  if (!a || !a.disponible || !a.cours_lisibles.length) return <AvisActivite a={a} />;
+  const lignes = a.resume.map(l => ({ ...l, nom: nomDe(d, l.id), role: l.roles.join(', ') || 'Sans rôle dans le cours', coursNom: d.cours[l.cours] }));
+  return (
+    <>
+      <p className="text-xs text-slate-500 mb-3">Nombre d'actions de chaque personne par cours sur la période, d'après le journal de Moodle ({a.total.toLocaleString('fr-FR')} actions au total). Seuls les cours dont le compte lié peut lire les journaux sont comptés.</p>
+      <Tableau recherche={recherche} nomFichier="moodle-qui-a-fait-quoi" lignes={lignes} vide="Aucune action enregistrée sur cette période."
+        colonnes={[['nom', 'Nom'], ['role', 'Rôle'], ['coursNom', 'Cours'], ['total', 'Actions'], ['consultations', 'Consultations'],
+          ['creations', 'Créations et dépôts'], ['modifications', 'Modifications'], ['suppressions', 'Suppressions'],
+          ['derniere', 'Dernière action', { texte: l => dateHeure(l.derniere) }]]} />
+    </>
+  );
+}
+
+function JournalActions({ d, recherche }) {
+  const a = d.activite;
+  // Hooks d'abord (toujours appelés), puis l'éventuel avis
+  const roles = useMemo(() => Object.fromEntries((a?.resume || []).map(l => [`${l.id}:${l.cours}`, l.roles.join(', ') || 'Sans rôle dans le cours'])), [a]);
+  const lignes = useMemo(() => (a?.journal || []).map(([date, id, cours, action, objet, type, concerne], i) => ({
+    cle: i, date, nom: nomDe(d, id), role: roles[`${id}:${cours}`] || '', coursNom: d.cours[cours], action, objet,
+    type: TYPES_ACTION[type] || type, concerne: nomDe(d, concerne),
+  })), [a, d, roles]);
+  if (!a || !a.disponible || !a.cours_lisibles.length) return <AvisActivite a={a} />;
+  return (
+    <>
+      <p className="text-xs text-slate-500 mb-3">Chaque action enregistrée par Moodle : qui, quand, dans quel cours, sur quelle activité.
+        {a.tronque && <strong className="text-amber-700"> Les {a.journal.length.toLocaleString('fr-FR')} plus récentes sur {a.total.toLocaleString('fr-FR')} : réduisez la période ou choisissez un cours pour tout voir.</strong>}</p>
+      <Tableau recherche={recherche} nomFichier="moodle-journal" lignes={lignes} vide="Aucune action enregistrée sur cette période."
+        colonnes={[['date', 'Date', { texte: l => dateHeure(l.date) }], ['nom', 'Personne'], ['role', 'Rôle'], ['coursNom', 'Cours'],
+          ['action', 'Action'], ['objet', 'Activité'], ['type', 'Type'], ['concerne', 'Personne concernée']]} />
+    </>
+  );
+}
+
 function Rapport({ plateforme }) {
   const [filtres, setFiltres] = useState({ courseid: '', categoryid: '', from: jourIso(-29), to: jourIso() });
   const [d, setD] = useState(null);
@@ -302,6 +349,8 @@ function Rapport({ plateforme }) {
           {vue === 'sessions' && <Seances d={d} recherche={recherche} />}
           {vue === 'quiz' && <Quiz d={d} recherche={recherche} />}
           {vue === 'alertes' && <Etudiants key="a" d={d} recherche={recherche} alertes />}
+          {vue === 'activite' && <QuiAFaitQuoi d={d} recherche={recherche} />}
+          {vue === 'journal' && <JournalActions d={d} recherche={recherche} />}
         </div>
       )}
     </div>
